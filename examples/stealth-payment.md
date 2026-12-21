@@ -1,6 +1,6 @@
 # Worked example: an ERC-8441 payment carried as a blob item
 
-This example follows one ERC-8441 `schemeId` 3 payment from its ciphertext to its announcement, and prices it three ways.
+This example follows one ERC-8441 `schemeId` 3 payment from its ciphertext to its announcement in one frame transaction, and prices it three ways.
 Every value comes from the reference model in `../ref/` and can be rebuilt with the commands at the end.
 
 ## 1. The payment
@@ -31,9 +31,28 @@ Its commitment is the KZG commitment to its polynomial of degree below 64, which
 | item commitment | `0x813514dcb141e5d42ddf6ba6dc6a7701d395c38e536a5d693509744498fc0a367538b5e2534a74d2ace758ea31d88e9a` |
 | item versioned hash | `0x01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05` |
 
-The sender's frame transaction lists the item versioned hash in `item_versioned_hashes`, and its network wrapper carries the item and its commitment.
+The sender's frame transaction lists the item versioned hash in an item frame, and its network wrapper carries the item and its commitment.
 
-## 3. The announcement
+## 3. The transaction
+
+One EIP-8141 frame transaction pays the stealth address, announces the payment and carries the ciphertext.
+
+| Frame | Mode | Target | Data |
+|---|---|---|---|
+| proof, if the sender's signature scheme uses one | `PROOF` | the scheme's verifier | the proof |
+| validation | `VERIFY` | the sender | as EIP-8141 specifies |
+| item | `ITEM_FRAME_MODE` (6) | none | the item versioned hash, 32 bytes |
+| payment | `SENDER` | the stealth address | none, with the payment as `value` |
+| announcement | `SENDER` | the ERC-5564 Announcer | `announce(3, stealthAddress, ephemeralPubKey, metadata)` with the item form of section 4 |
+
+The item frame encodes to 41 bytes, `0xe8068080c2808080a0` followed by the item versioned hash (vector VI-12).
+It executes nothing and its receipt has status 1 and no gas used.
+The announcement repeats the versioned hash so that readers of the Announcer's logs find the item without reading the transaction.
+
+The wallet computes the item's commitment, puts the versioned hash in both frames, and sends the wrapper.
+From there the builder places the item when it includes the transaction, and no other party is involved.
+
+## 4. The announcement
 
 The announcement's `ephemeralPubKey` names the ciphertext by the item's versioned hash:
 
@@ -52,12 +71,17 @@ The three lengths differ, so a scanner tells the forms apart by length, as ERC-B
 The item form needs no index: the item versioned hash names the ciphertext itself, not the blob it sits in.
 
 A scanner that sees the item form looks for the item in the same block.
-The block's item commitments, in the payload envelope, give each item's position `k`.
+The block's item frames, in block order, give each item's position `k`.
 The item is in item blob `k // 64`, cell `k % 64`, and `cell_to_item` turns the cell back into the item.
 A scanner can also compute the versioned hash of every item it reads and match.
-Either way the versioned hash authenticates what it reads, so after the blob is pruned the ciphertext can come from any source, e.g., the sender sending it again.
 
-## 4. Announcement gas
+An ERC-8441 view tag is derived from the payment's shared secret, which needs the ciphertext, as ERC-BBBB notes for its blob form.
+So a scanner reads the item behind every item-form announcement before it can tell which payments are its own, as it reads every ciphertext of the calldata form.
+Within the retention window of about 18 days, a scanner that checks a cell against its blob commitment with the cell's proof needs nothing more, since the block's placement check ties the cell to the item commitment.
+A copy from anywhere else, e.g., the sender sending it again after the blob is pruned, is checked by recomputing the item commitment.
+`blob_to_kzg_commitment` took a median of 0.047 s per blob with c-kzg-4844 2.1.8 on one thread (`../ref/measure/builder_cost.json`).
+
+## 5. Announcement gas
 
 Measured with the method of the pq-stealth-scheme5-public gas harness: Anvil 1.5.1 at the Prague hardfork, the canonical ERC-5564 announcer runtime at its mainnet address, one type-2 `announce()` transaction per row, and the receipt's `gasUsed`.
 The script is `../ref/measure/announce_gas.py` and the results are in `../ref/measure/measured.json`.
@@ -74,10 +98,11 @@ The script is `../ref/measure/announce_gas.py` and the results are in `../ref/me
 - The item form is 2 bytes shorter than the blob form, but ABI encoding pads both to three 32-byte words, so the calldata and the gas are the same.
 
 These rows are type-2 transactions at Prague.
-As an EIP-8141 frame transaction, the announcement pays frame-transaction intrinsic gas instead, and the item adds 1,280 gas, or 5,120 where the calldata floor applies (section 4.3 of the EIP).
+As an EIP-8141 frame transaction, the announcement pays frame-transaction intrinsic gas instead.
+The item frame adds 475 + 512 + 768 = 1,755 gas, or 41 × 64 + 3,072 = 5,696 where the calldata floor applies: `FRAME_TX_PER_FRAME_COST`, the versioned hash as 32 non-zero bytes of frame data, and the item commitment as 48 (section 4.3 of the EIP, vector VI-12).
 That frame-transaction total has not been measured.
 
-## 5. Blob gas per payment, three ways
+## 6. Blob gas per payment, three ways
 
 | Way | Blob gas | Derivation | At the EIP-7918 reserve, in units of execution base fee (estimate) |
 |---|---|---|---|
@@ -93,7 +118,19 @@ The range of 51 field elements is for comparison only.
 No protocol sells blob space by the field element, and an aggregator that packed ranges would have to be paid and trusted on top.
 An item costs 2,048 / 1,632 ≈ 1.25 times the range, and 1/64 of a blob.
 
-## 6. Eighty payments in one block
+## 7. A payment alone in its block
+
+If this payment is the only transaction with items in its block, the block has one item blob (vector VI-13).
+
+- The item is in cell 0, and the other 63 cells of the row are zero padding.
+- The sender pays 2,048 blob gas, as it would among 80 payments, and `blob_gas_used` counts 2,048.
+- The row's extension cells are not zero, so the network carries 65 non-zero cells of 128.
+- The item blob is one row against the maximum: it fits beside 20 whole blobs under a maximum of 21, and not beside 21.
+
+The sender does not wait for other items and its price does not depend on them.
+At the maximum, the item's row competes on priority fee with a whole blob.
+
+## 8. Eighty payments in one block
 
 Eighty senders each send one such payment in one transaction with one item.
 Item 0 is the ciphertext above; items 1 to 79 are stand-ins of the same length, `SHAKE256("blob-items test vectors: stand-in ciphertext" || u16be(i), 1568)`, since packing never reads them.
@@ -110,7 +147,7 @@ Item 0 is the ciphertext above; items 1 to 79 are stand-ins of the same length, 
 
 The block's 64 placement proofs and its degree proof pass the check of section 6.3 of the EIP: vector VI-08 in `../ref/vectors/`.
 
-## 7. Reproducing
+## 9. Reproducing
 
 From `../ref/`:
 
@@ -130,4 +167,4 @@ python3 gen_vectors.py --check
 PATH=/path/to/foundry-1.5.1:$PATH python3 measure/announce_gas.py --check
 ```
 
-The tests `EightyPayments` and `Gas` in `../ref/tests/test_blob_items.py` check the values of sections 2, 5 and 6, and vectors VI-08 and VI-10 record them.
+The tests `EightyPayments`, `Gas`, `ItemFrames` and `LoneItem` in `../ref/tests/test_blob_items.py` check the values of sections 2, 3, 6, 7 and 8, and vectors VI-08, VI-10, VI-12 and VI-13 record them.

@@ -8,6 +8,7 @@ same 51 field elements followed by 13 zero field elements, which is `bytes_to_it
 from .constants import USABLE_BYTES_PER_FIELD_ELEMENT, VERSIONED_HASH_VERSION_KZG
 from .commitment import item_versioned_hash
 from .encoding import Item, bytes_to_item, item_to_bytes
+from .frames import Frame, item_frame
 
 CIPHERTEXT_BYTES = 1568  # ML-KEM-1024 (FIPS 203)
 EPK_BYTES = 33  # compressed secp256k1
@@ -25,6 +26,13 @@ def ciphertext_to_item(ct: bytes) -> Item:
 
 def item_to_ciphertext(item: Item) -> bytes:
     return item_to_bytes(item, CIPHERTEXT_BYTES)
+
+
+def payment_item_frame(item_vh: bytes) -> Frame:
+    """The payment's item frame. The transaction's other frames are EIP-8141's: a proof frame and a
+    VERIFY frame for the sender, a SENDER frame paying the stealth address, and a SENDER frame calling
+    the ERC-5564 Announcer with the item form below."""
+    return item_frame([item_vh])
 
 
 def item_form(epk: bytes, item_vh: bytes) -> bytes:
@@ -46,9 +54,10 @@ def parse_ephemeral_pub_key(e: bytes) -> tuple:
 def scan_item_form(e: bytes, block_items: list) -> tuple:
     """Find an item-form announcement's ciphertext among the items of the same block.
 
-    `block_items` are the block's items as read back from its item blobs. The scanner authenticates
-    what it reads by recomputing the item's versioned hash, so it can take the item from any source,
-    e.g., the sender again once the blob is pruned.
+    `block_items` are the block's items as read back from its item blobs. This scanner recomputes each
+    item's versioned hash, so it can take the items from any source, e.g., an archive or the sender
+    once the blob is pruned. Within the retention window a scanner can instead check each cell against
+    its blob commitment with the cell's proof, which the block's placement check ties to the item.
     """
     form = parse_ephemeral_pub_key(e)
     if form[0] != "item":

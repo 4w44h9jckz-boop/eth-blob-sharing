@@ -1,20 +1,18 @@
 """Blob gas and fees with items.
 
-A transaction pays GAS_PER_ITEM blob gas per item at the blob base fee. A block's blob_gas_used counts
-paid blob gas, so the unused tail of the last item blob is neither paid nor counted. The per-block
-maximum counts rows: whole blobs plus item blobs.
+A transaction pays GAS_PER_ITEM blob gas per item at the blob base fee, however many other items the
+block holds. A block's blob_gas_used counts paid blob gas, so the unused tail of the last item blob is
+neither paid nor counted. The per-block maximum counts rows: whole blobs plus item blobs, the last item
+blob included however few items it holds. Execution gas for item frames is in frames.py.
 """
 
 from .constants import (
     BLOB_BASE_COST,
     CELLS_PER_BLOB,
     FIELD_ELEMENTS_PER_BLOB,
-    FLOOR_GAS_PER_BYTE,
     GAS_PER_BLOB,
     GAS_PER_ITEM,
-    ITEM_DATA_BYTES,
     MAX_ITEMS_PER_TRANSACTION,
-    STANDARD_TOKEN_COST,
 )
 from .packing import item_blob_count
 
@@ -44,14 +42,6 @@ def unpaid_padding_cells(items: int) -> int:
 def required_max_fee(max_gas: int, base_fee_per_gas: int, blob_count: int, item_count: int, blob_base_fee: int) -> int:
     """EIP-8141's `required_max_fee`, with items' blob gas added to the blob term."""
     return max_gas * base_fee_per_gas + transaction_blob_gas(blob_count, item_count) * blob_base_fee
-
-
-def item_intrinsic_gas(item_count: int) -> tuple:
-    """The execution gas for the bytes each item adds to history, priced as non-zero frame data:
-    (standard, floor), i.e. 4 tokens per byte at STANDARD_TOKEN_COST, and FLOOR_GAS_PER_BYTE."""
-    standard = item_count * ITEM_DATA_BYTES * 4 * STANDARD_TOKEN_COST
-    floor = item_count * ITEM_DATA_BYTES * FLOOR_GAS_PER_BYTE
-    return standard, floor
 
 
 def field_element_range_blob_gas(field_elements: int) -> int:

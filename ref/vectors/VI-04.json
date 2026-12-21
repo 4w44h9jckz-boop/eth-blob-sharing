@@ -1,19 +1,27 @@
 {
  "id": "VI-04",
- "claim": "placement follows block order: item k of the block goes to item blob k // 64, cell k % 64; item blobs follow the whole blobs in the consensus layer's blob list",
+ "claim": "placement follows block order: items(tx) lists each transaction's items, in item frame order then data order; item k of the block goes to item blob k // 64, cell k % 64; item blobs follow the whole blobs in the consensus layer's blob list",
  "given": {
   "transactions": [
    {
     "blob_count": 1,
-    "item_count": 3
+    "items_per_item_frame": [
+     3
+    ]
    },
    {
     "blob_count": 0,
-    "item_count": 64
+    "items_per_item_frame": [
+     32,
+     32
+    ]
    },
    {
     "blob_count": 2,
-    "item_count": 3
+    "items_per_item_frame": [
+     1,
+     2
+    ]
    }
   ]
  },
@@ -374,19 +382,22 @@
    4,
    4
   ],
-  "itemparam_first_item_of_each_transaction": [
+  "first_item_of_each_transaction": [
    {
     "transaction": 0,
+    "k": 0,
     "item_blob_index": 0,
     "cell_index": 0
    },
    {
     "transaction": 1,
+    "k": 3,
     "item_blob_index": 0,
     "cell_index": 3
    },
    {
     "transaction": 2,
+    "k": 67,
     "item_blob_index": 1,
     "cell_index": 3
    }
@@ -394,6 +405,7 @@
  },
  "wrong": {
   "restart_per_transaction": "each transaction's items starting in a fresh item blob: 3 item blobs here, not 2",
-  "row_for_execution": "an instruction returning the blob row: it would change when a later transaction adds a whole blob"
+  "restart_per_frame": "each item frame's items starting in a fresh item blob: 5 item blobs here, not 2",
+  "position_by_row": "a position counting whole blobs: it would change when a later transaction adds a whole blob"
  }
 }

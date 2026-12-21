@@ -1,7 +1,7 @@
 ---
 eip: IIII
 title: Blob items
-description: Frame transactions carry cell-sized items that the builder packs into shared blobs and every node checks without the data
+description: Transactions put cell-sized items in shared blobs at 1/64 of a blob each, packed by the builder and checked by every node
 author: namnc (@namnc)
 discussions-to: <ethereum-magicians thread, to be opened>
 status: Draft
@@ -13,24 +13,28 @@ requires: 4844, 7594, 7732, 8141
 
 ## Abstract
 
-An [EIP-8141](./eip-8141.md) frame transaction can carry up to 64 items.
-An item is 64 field elements, the size of one [EIP-7594](./eip-7594.md) cell.
-The transaction names each item by the versioned hash of a KZG commitment to the item's polynomial of degree below 64.
+A transaction whose data is much smaller than a blob can put it in a blob shared with other transactions, and pay for its share alone.
+An [EIP-8141](./eip-8141.md) frame transaction lists up to 64 items in item frames, each by the versioned hash of a KZG commitment to the item's polynomial of degree below 64, and its network wrapper carries the items.
+An item is 64 field elements, the size of one [EIP-7594](./eip-7594.md) cell, and pays 2,048 blob gas, 1/64 of a blob, however many other items its block holds.
 The builder packs the block's items, in block order, into item blobs of 64 cells.
 In each cell it writes the item's polynomial evaluated on that cell's coset, so the cell's own KZG proof against the blob commitment also proves the item, wherever the item lands.
 Each block with items carries 64 aggregated cell proofs and one degree proof, which every node checks with four pairings and no blob data.
-An item pays 2,048 blob gas, 1/64 of a blob.
+Senders do not coordinate and no aggregator is involved: a sender alone in its block is placed and charged in the same way as one among hundreds.
 Item blobs are ordinary blobs for sampling, custody and retention.
 
 ## Motivation
 
 Blob space is sold by the blob.
 A blob holds 4,096 field elements and pays `GAS_PER_BLOB` = 131,072 blob gas ([EIP-4844](./eip-4844.md)), however little of it is used.
-Data much smaller than a blob either pays for a whole blob or goes through an aggregator that packs pieces from many senders into one blob.
+A transaction with a few kilobytes that off-chain readers need and no contract reads has three options:
+
+- calldata, priced as execution gas and kept in history permanently;
+- a blob of its own, paid for in full whatever it uses;
+- an aggregator, which packs pieces from many senders into one blob.
 
 [ERC-8441](./eip-8441.md) stealth payments with `schemeId` 3 show the problem.
 Each payment announces a 1,568-byte ML-KEM-1024 ciphertext.
-[ERC-BBBB](./eip-BBBB.md) moves the ciphertext to a blob and reports announcement gas falling from 88,170 to 29,169 at Prague.
+[ERC-BBBB](./eip-BBBB.md) moves the ciphertext from calldata to a blob and reports announcement gas falling from 88,170 to 29,169 at Prague.
 The ciphertext fills 51 field elements, about 1.2% of the blob, and a sender alone pays for all 4,096.
 
 An aggregator removes the waste and adds a party between the sender and the chain.
@@ -43,12 +47,17 @@ The same granularity problem affects small rollups.
 Ethresear.ch topic 22659 reports Taiko blob fill rates of "approximately 7%, 33%, and 55%" in one sequence of submissions.
 Topic 20619 simulates blob sharing and reports "at least 85% cost savings in DA" for all rollups it studied.
 
-This EIP makes the builder the aggregator and makes consensus check its work.
-A transaction carries its items.
-The builder packs every included transaction's items into shared blobs at positions fixed by block order.
-Every node checks the packing against the commitments the senders signed.
+This EIP makes sharing a blob part of the protocol.
+A transaction lists its items, and its network wrapper carries them.
+The builder packs every included transaction's items into shared blobs at positions fixed by block order, and every node checks the packing against the commitments the senders signed.
+Senders do not coordinate.
+An item's price does not depend on who else is in the block, and a sender alone in its block is included and charged in the same way as one among many.
 A builder that leaves out an item cannot include its transaction.
-For ERC-8441, an announcement names its ciphertext by the item's versioned hash, 65 bytes with the ephemeral public key, and the payment pays 2,048 blob gas.
+For ERC-8441, one frame transaction pays the stealth address, announces the payment and carries the ciphertext.
+The announcement names the ciphertext by the item's versioned hash, 65 bytes with the ephemeral public key, and the payment pays 2,048 blob gas.
+
+The EIP is for data that off-chain readers need and contracts do not read, from about a hundred bytes to 126,976 bytes per transaction.
+[Scope](#scope) lists what it leaves out.
 
 ## Specification
 
@@ -64,7 +73,7 @@ described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](h
 Names not defined here come from:
 
 - EIP-4844 and EIP-7594;
-- EIP-8141, for the frame transaction, `STANDARD_TOKEN_COST`, `FLOOR_GAS_PER_BYTE`, `frame_tx_intrinsic_gas`, `calldata_floor_gas` and the fee budget;
+- EIP-8141, for the frame transaction, its frames, modes and frame receipts, `ATOMIC_BATCH_FLAG`, `FRAME_TX_PER_FRAME_COST`, `STANDARD_TOKEN_COST`, `FLOOR_GAS_PER_BYTE`, `frame_tx_intrinsic_gas`, `calldata_floor_gas`, the fee budget and the introspection instructions;
 - the consensus-specs Deneb polynomial commitments specification and the Fulu sampling specification at commit [`9d377fd5`](https://github.com/ethereum/consensus-specs/blob/9d377fd53d029536e57cfda1a4d2c700c59f86bf/specs/fulu/polynomial-commitments-sampling.md), which EIP-7594 pins: `Cell`, `CellIndex`, `CosetEvals`, `coset_for_cell`, `coset_shift_for_cell`, `cell_to_coset_evals`, `coset_evals_to_cell`, `interpolate_polynomialcoeff`, `evaluate_polynomialcoeff`, `g1_lincomb`, `compute_powers`, `hash_to_bls_field`, `bls_field_to_bytes`, `bytes_to_kzg_commitment`, `bytes_to_kzg_proof`, `KZG_SETUP_G1_MONOMIAL`, `KZG_SETUP_G2_MONOMIAL`, `KZG_ENDIANNESS`;
 - the consensus-specs Gloas specification at commit [`518f3954`](https://github.com/ethereum/consensus-specs/blob/518f3954360f78c6f9842d5d16169720aa3490fd/specs/gloas/beacon-chain.md), for [EIP-7732](./eip-7732.md): `ExecutionPayloadBid`, `ExecutionPayloadEnvelope`, `NewPayloadRequest` and `verify_execution_payload_envelope`.
 
@@ -78,17 +87,16 @@ Names not defined here come from:
 | `ITEMS_PER_BLOB` | `FIELD_ELEMENTS_PER_BLOB // FIELD_ELEMENTS_PER_ITEM` (64) | |
 | `GAS_PER_ITEM` | `GAS_PER_BLOB // ITEMS_PER_BLOB` (2,048) | blob gas |
 | `MAX_ITEMS_PER_TX` | `ITEMS_PER_BLOB` (64) | |
-| `ITEM_HISTORY_BYTES` | 80 | a 32-byte versioned hash in the transaction and a 48-byte commitment in the payload envelope |
+| `ITEM_FRAME_MODE` | 6 | frame mode, provisional |
+| `ITEM_COMMITMENT_BYTES` | 48 | the commitment each item keeps in the payload envelope |
 | `MAX_ITEM_COMMITMENTS_PER_BLOCK` | `MAX_BLOB_COMMITMENTS_PER_BLOCK * ITEMS_PER_BLOB` | an SSZ list limit, not a block limit |
 | `PLACEMENT_CHALLENGE_DOMAIN` | `b'BLOB_ITEM_PLACEMENT_V1_R'` | |
 | `PLACEMENT_BATCH_DOMAIN` | `b'BLOB_ITEM_PLACEMENT_V1_S'` | |
 | `G2_POINT_AT_INFINITY` | `b'\xc0' + b'\x00' * 95` | the compressed G2 point at infinity |
 | `ITEM_WRAPPER_VERSION` | 2 | |
-| `ITEMPARAM` | `0xb5` | instruction, provisional |
-| `TXPARAM_ITEM_COUNT` | `0x0C` | `TXPARAM` parameter, provisional |
 
-The values `0xb5` and `0x0C` follow the last values EIP-8141 assigns.
-Whether another EIP claims them has not been checked.
+[EIP-8288](./eip-8288.md) adds frame mode 5.
+Whether another EIP claims mode 6 has not been checked.
 
 ### 3. Items
 
@@ -134,39 +142,63 @@ The item versioned hash has version `VERSIONED_HASH_VERSION_KZG`, and the EIP-48
 
 ### 4. Transactions
 
-#### 4.1 Payload
+#### 4.1 Item frames
 
-From `FORK_TIMESTAMP`, the EIP-8141 payload is:
+From `FORK_TIMESTAMP`, EIP-8141 accepts frames with mode `ITEM_FRAME_MODE`, in addition to the modes it accepts.
+Such a frame is an item frame.
+Its `data` is the concatenation of the versioned hashes of one or more items.
+The EIP-8141 payload, its signature hash and its encoding of frames are unchanged.
 
+```python
+def frame_item_hashes(frame: Frame) -> Sequence[VersionedHash]:
+    return [frame.data[i:i + 32] for i in range(0, len(frame.data), 32)]
+
+
+def item_hashes(tx: FrameTx) -> Sequence[VersionedHash]:
+    return [h for frame in tx.frames if frame.mode == ITEM_FRAME_MODE for h in frame_item_hashes(frame)]
 ```
-[chain_id, nonce_keys, nonce, sender, frames, fees, blob_versioned_hashes, item_versioned_hashes]
-```
 
-`item_versioned_hashes` lists the versioned hashes of the transaction's items, in the order of its items.
-A payload with seven fields is invalid.
-The new field is part of the signature hash, as every payload field other than an elided proof is.
+`item_hashes(tx)` lists the transaction's items in frame order and, within a frame, in the order of its data.
+A transaction MAY list the same versioned hash more than once, and each listed item is placed and paid for.
 
 #### 4.2 Constraints
 
+These are added to EIP-8141's static constraints, for each frame `frame` at index `i`:
+
 ```python
-assert len(tx.item_versioned_hashes) <= MAX_ITEMS_PER_TX
-for h in tx.item_versioned_hashes:
-    assert len(h) == 32 and h[0] == VERSIONED_HASH_VERSION_KZG
+if frame.mode == ITEM_FRAME_MODE:
+    assert len(frame.data) > 0 and len(frame.data) % 32 == 0
+    for h in frame_item_hashes(frame):
+        assert h[0] == VERSIONED_HASH_VERSION_KZG
+    assert frame.target is None
+    assert frame.value == 0 and frame.flags == 0
+    assert frame.limits.execution == 0 and frame.limits.state == 0
+    assert i == 0 or not tx.frames[i - 1].flags & ATOMIC_BATCH_FLAG
 ```
 
-A transaction MAY list the same versioned hash more than once, and each listed item is placed and paid for.
+and, for the transaction:
+
+```python
+assert len(item_hashes(tx)) <= MAX_ITEMS_PER_TX
+```
+
+An item frame is not part of an atomic batch.
+EIP-8141's rule that proof frames lead the frame list applies, so no item frame precedes a proof frame.
 The EIP-7594 limit on blobs per transaction applies to `blob_versioned_hashes` only.
 
 #### 4.3 Gas and fees
 
-```python
-item_count = len(tx.item_versioned_hashes)
+An item frame pays `FRAME_TX_PER_FRAME_COST` and its `data` in `frame_tx_intrinsic_gas`, and its encoded length in `calldata_floor_gas`, as every frame does under EIP-8141.
+Each item also pays for its commitment, which the payload envelope keeps:
 
-# Added to EIP-8141's frame_tx_intrinsic_gas: 80 non-zero bytes of frame data per item.
-item_intrinsic_gas = item_count * ITEM_HISTORY_BYTES * 4 * STANDARD_TOKEN_COST  # 1,280 per item
+```python
+item_count = len(item_hashes(tx))
+
+# Added to EIP-8141's frame_tx_intrinsic_gas: 48 non-zero bytes of frame data per item.
+item_commitment_gas = item_count * ITEM_COMMITMENT_BYTES * 4 * STANDARD_TOKEN_COST  # 768 per item
 
 # Added to EIP-8141's calldata_floor_gas.
-item_floor_gas = item_count * ITEM_HISTORY_BYTES * FLOOR_GAS_PER_BYTE  # 5,120 per item
+item_commitment_floor_gas = item_count * ITEM_COMMITMENT_BYTES * FLOOR_GAS_PER_BYTE  # 3,072 per item
 
 # Replaces blob_gas in EIP-8141's fee budget.
 blob_gas = len(tx.blob_versioned_hashes) * GAS_PER_BLOB + item_count * GAS_PER_ITEM
@@ -179,26 +211,12 @@ EIP-8141's other rules for blob-carrying transactions apply to transactions with
 
 #### 4.4 Execution
 
-`TXPARAM` gains parameter `TXPARAM_ITEM_COUNT`, which returns `len(tx.item_versioned_hashes)`.
+An item frame is not executed: when execution reaches it in frame order, it calls no code, charges no account access and reads no state.
+It produces an EIP-8141 frame receipt with `status` 1, execution and state gas used 0, and no logs.
 
-`ITEMPARAM` gives access to the current transaction's items.
-It costs 2 gas.
-It takes two values from the stack, `index` on top and `param` second, and pushes one.
-
-| `param` | Name | Return value |
-|---|---|---|
-| `0x00` | `ITEMPARAM_VERSIONED_HASH` | `tx.item_versioned_hashes[index]` |
-| `0x01` | `ITEMPARAM_ITEM_BLOB_INDEX` | `k // ITEMS_PER_BLOB` |
-| `0x02` | `ITEMPARAM_CELL_INDEX` | `k % ITEMS_PER_BLOB` |
-
-`k` is the number of items in the block's transactions before the current one, plus `index`.
-The item blob index counts item blobs only, so the block's first item blob has index 0 whatever the number of whole blobs.
-
-- An `index` not below `len(tx.item_versioned_hashes)` results in an exceptional halt.
-- An undefined `param` results in an exceptional halt.
-- In a proof frame, `ITEMPARAM` results in an exceptional halt: this EIP does not permit it in EIP-8141's pure context.
-- In a transaction of another type the item list is empty, so every `index` results in an exceptional halt.
-
+Code reads a transaction's items with EIP-8141's introspection instructions.
+`FRAMEPARAM` with `FRAMEPARAM_MODE` returns `ITEM_FRAME_MODE` for an item frame and with `FRAMEPARAM_DATA_LENGTH` the length of its data, and `FRAMEDATALOAD` and `FRAMEDATACOPY` read its versioned hashes.
+No instruction is added.
 `BLOBHASH` and `TXPARAM_BLOB_COUNT` are unchanged and see whole blobs only.
 
 ### 5. Network wrapper
@@ -211,16 +229,17 @@ rlp([tx_payload_body, wrapper_version, blobs, commitments, cell_proofs, items, i
 
 `wrapper_version` is `ITEM_WRAPPER_VERSION`.
 `blobs`, `commitments` and `cell_proofs` are those of the EIP-7594 wrapper, and empty lists when the transaction has no blobs.
-`items` holds the transaction's items as 2,048-byte cells and `item_commitments` their commitments, both in the order of `item_versioned_hashes`.
-A frame transaction with blobs and no items uses the EIP-7594 wrapper.
+`items` holds the transaction's items as 2,048-byte cells and `item_commitments` their commitments, both in the order of `item_hashes(tx)`.
+A frame transaction with blobs and no items uses the EIP-7594 wrapper, and one with neither uses the plain payload, as EIP-8141 specifies.
 
 A node that receives the wrapper MUST check:
 
 ```python
-n = len(tx.item_versioned_hashes)
+hashes = item_hashes(tx)
+n = len(hashes)
 assert len(items) == n and len(item_commitments) == n
 for i in range(n):
-    assert item_versioned_hash(item_commitments[i]) == tx.item_versioned_hashes[i]
+    assert item_versioned_hash(item_commitments[i]) == hashes[i]
 assert verify_cell_kzg_proof_batch(item_commitments, [CellIndex(0)] * n, items, [G1_POINT_AT_INFINITY] * n)
 ```
 
@@ -231,7 +250,7 @@ It holds if and only if each commitment is to the item's polynomial of degree be
 
 #### 6.1 Item blobs
 
-A block's items are the items of its transactions, in block order, each transaction's in its own order.
+A block's items are `item_hashes(tx)` of its transactions, concatenated in block order.
 With `N` items, the block has `B = (N + ITEMS_PER_BLOB - 1) // ITEMS_PER_BLOB` item blobs.
 The block's `k`-th item goes to item blob `k // ITEMS_PER_BLOB`, cell `k % ITEMS_PER_BLOB`.
 The cells after the last item are zero.
@@ -371,7 +390,7 @@ An implementation MAY combine the two pairing checks into one with a random weig
 
 #### 7.1 Execution layer
 
-With `whole_blobs` the number of blob versioned hashes in the block's transactions, `items` the number of item versioned hashes, and `max_blobs_per_block` the maximum of the active blob schedule:
+With `whole_blobs` the number of blob versioned hashes in the block's transactions, `items` the number of items they list, and `max_blobs_per_block` the maximum of the active blob schedule:
 
 ```python
 item_blobs = (items + ITEMS_PER_BLOB - 1) // ITEMS_PER_BLOB
@@ -382,7 +401,7 @@ assert block.header.blob_gas_used == whole_blobs * GAS_PER_BLOB + items * GAS_PE
 The first check implies EIP-4844's check that `blob_gas_used` does not exceed the block's maximum blob gas.
 `excess_blob_gas` is computed from `blob_gas_used` as before, and the [EIP-7918](./eip-7918.md) reserve applies unchanged.
 
-The item versioned hashes of the block's transactions, in block order, MUST equal the item versioned hashes the consensus layer passes in `NewPayloadRequest`.
+`item_hashes(tx)` of the block's transactions, concatenated in block order, MUST equal the item versioned hashes the consensus layer passes in `NewPayloadRequest`.
 The blob versioned hashes MUST equal its `versioned_hashes`, as before.
 
 #### 7.2 Consensus layer
@@ -470,20 +489,20 @@ The payload-building response gains, for the builder's consensus client:
 - the item commitments in block order, the 64 placement proofs and the degree proof.
 
 The new-payload method gains `expectedItemVersionedHashes`.
-The execution client returns `INVALID` if the item versioned hashes of the payload's transactions, in block order, differ from it.
+The execution client returns `INVALID` if `item_hashes(tx)` of the payload's transactions, concatenated in block order, differ from it.
 The method versions are left to the engine API specification.
 
 ### 8. Who checks what
 
 | Party | Checks | Data it holds |
 |---|---|---|
-| Sender | computes each item's commitment and signs its versioned hash | its items |
+| Sender | computes each item's commitment and lists its versioned hash in an item frame | its items |
 | Mempool node | the wrapper checks of section 5: each item against its commitment, each commitment against the signed versioned hash | the transaction's items |
 | Builder | assembles item blobs; computes their commitments, cell proofs, the 64 placement proofs and the degree proof; publishes the sidecars of all rows | all items |
 | Proposer | selects a bid, whose `blob_kzg_commitments` include the item blobs; checks nothing about items | no blob data |
 | Payload timeliness committee | `payload_present` and `blob_data_available` as before; item blobs are blobs | its sampled columns |
 | Every beacon node, including attesters that only sample columns | in `verify_execution_payload_envelope`: the row split, the placement equation and the degree bound; four pairings | no blob data |
-| Every execution node | item versioned hashes against the consensus layer's list; `blob_gas_used`; the row limit; per-transaction limits; fees; `ITEMPARAM` | no blob data |
+| Every execution node | the item frame rules; `item_hashes(tx)` against the consensus layer's list; `blob_gas_used`; the row limit; per-transaction limits; fees | no blob data |
 | Column custodians and samplers | their cells against the blob commitments, as before | their columns |
 
 A node that holds a cell of an item blob MAY also check it against its item commitment with `verify_cell_kzg_proof_batch`, with the point at infinity as proof.
@@ -497,8 +516,7 @@ An attester of a later slot builds on a payload only after `on_execution_payload
 - A transaction with items propagates as a blob transaction does under EIP-4844: announced, and sent in full only on request.
   A node fetches its items in full with it; the cell sampling of [EIP-8070](./eip-8070.md) does not apply to items.
 - A node SHOULD count an item as 1/64 of a blob against limits it keeps in blobs, and as 2,048 bytes against limits it keeps in bytes.
-- `ITEMPARAM` with `ITEMPARAM_ITEM_BLOB_INDEX` or `ITEMPARAM_CELL_INDEX` joins the instructions that EIP-8141's public mempool rules forbid in the validation prefix, since its result depends on the including block.
-  `ITEMPARAM_VERSIONED_HASH` is allowed.
+- An item frame executes nothing, so EIP-8141's public mempool rules for the validation prefix are unchanged.
 
 ### 10. Inclusion lists
 
@@ -511,6 +529,30 @@ Four items and their commitments alone take 4 × 2,096 = 8,384 bytes, so a list 
 No transaction with a whole blob fits, since a blob alone is 131,072 bytes.
 
 ## Rationale
+
+### Scope
+
+Items suit data that off-chain readers need and contracts do not read.
+They leave out:
+
+- Data that contracts read.
+  Execution sees an item's versioned hash only, and a contract can open one field element with the point evaluation precompile for 50,000 gas.
+  Validators execute what the block holds, so data that execution reads stays in calldata.
+- Permanence.
+  Item blobs are pruned with every other blob, after about 18 days ([Retention and pruning](#retention-and-pruning)).
+  Readers fetch items within that window, or from an archive.
+- Short data.
+  One item in its own frame costs as much execution gas as about 110 non-zero bytes of frame data, or 89 bytes where the floor applies, before its blob gas ([Why items pay intrinsic gas for their commitment](#why-items-pay-intrinsic-gas-for-their-commitment)).
+  Shorter data is cheaper as calldata.
+- Long data.
+  A transaction carries at most 64 items, 126,976 bytes at 31 bytes per field element.
+  A whole blob carries as much for the same blob gas, without item commitments.
+- Inclusion lists.
+  EIP-7805, as written, skips frame transactions (section 10).
+- Full blocks.
+  At the blob maximum, the row of a lone item competes with whole blobs ([A sender alone in its block](#a-sender-alone-in-its-block)).
+- A unified data fee.
+  If calldata and blob data were priced as one resource, items would save history but not fees ([Under a unified data fee](#under-a-unified-data-fee)).
 
 ### Why an item is one cell
 
@@ -551,11 +593,34 @@ e(C_b - K, [1]_2) == e(proof_bj, [tau^64 - h_j^64]_2)
 A reader converts a cell back with `cell_to_item`, two transforms of 64 points.
 Cell 0 needs no conversion.
 
+### Why an item frame, and not a payload field
+
+EIP-8141 lets another EIP add a frame mode, and EIP-8288 uses that to declare dependencies that the block proves in aggregate.
+Items follow the same pattern: a frame declares what the transaction needs, the data travels beside it, and the block carries one aggregate proof.
+A mode leaves EIP-8141's payload, its signature hash and its encoding of frames unchanged, so a frame transaction without items is the same byte for byte.
+A new payload field would change the encoding of every frame transaction.
+Code reads item frames with EIP-8141's introspection instructions, so no instruction is added.
+One item frame lists up to 64 versioned hashes, so EIP-8141's `MAX_FRAMES` does not bound items.
+A frame costs `FRAME_TX_PER_FRAME_COST` = 475 gas and 9 to 13 bytes of encoding besides its hashes, so a transaction with several items saves by listing them in one frame.
+
+### Why the transaction carries the versioned hash, not the item
+
+A transaction could carry an item's bytes in a frame and leave them out of its signature hash, as EIP-8141 does for the proofs of proof frames, and the builder would then move them to a blob.
+EIP-8141 leaves proofs out because a signature cannot commit to its own bytes.
+EIP-8141's signature hash keeps a proof's claim and length.
+An item does not sign the transaction, and the sender has to commit to its content, not only its length, so the signature hash would hold the item's versioned hash either way.
+Moving the bytes would also need block bodies that hold frames with their data removed, which EIP-8141 leaves to a later EIP, since its transaction trie stores proofs in full, and a builder that rewrites transactions.
+With the versioned hash in the transaction and the item in the wrapper, the transaction is the same object when signed, propagated, included and after pruning, as an EIP-4844 transaction is with its blobs.
+
+Data can leave a transaction only if no execution reads it, since validators execute what the block holds.
+EIP-8141 says the same of a contract verifier's proof, which stays in the transaction because the contract reads it.
+Execution does not read an item, so the item can leave.
+
 ### Why placement follows block order
 
 Every cell is interchangeable under this encoding, so a placement table would add bytes and a check that the table is complete and injective without adding a choice.
 Block order fixes the placement from data every node has.
-An item's position depends only on the transactions before it, so execution can read it.
+An item's position depends only on the transactions before it, so a reader can find it from them.
 The builder chooses which transactions to include and in what order, as it does without items, and has no other choice to make about items.
 
 ### Why the item blobs go in the bid, and the commitments in the envelope
@@ -592,16 +657,36 @@ If the item blobs' data is not available, the payload timeliness committee and s
 So a transaction with items is either included with every item placed and available, or not included.
 No item is ever included without its data, and no transaction is included without its items.
 
+### A sender alone in its block
+
+An item's price is fixed at 2,048 blob gas, whoever else is in the block.
+A sender does not wait for others to fill a blob, and its fee does not depend on them.
+
+When a block holds few items, its last item blob is mostly padding.
+A lone item takes a row of its own, and the network carries the row's 128 cells: the item's cell and the 64 extension cells are not zero, 65 in all (VI-13).
+The padding is unpaid and bounded: at most 63 cells per block, all in the last item blob.
+
+The row counts against the blob maximum, as [EIP-8142](./eip-8142.md) counts its own partly filled payload blob.
+Below the maximum, a lone item costs the builder the item blob's cell proofs and the row's bandwidth.
+At the maximum, its row is one that a whole blob could use, and it competes on priority fee as any transaction does.
+
+Three alternatives were not taken:
+
+- Letting the one partly filled item blob go beyond the maximum.
+  A lone item would always fit, but the worst case would rise by one row, from 21 to 22 at mainnet's maximum ([EIP-8135](./eip-8135.md)), about 4.8% more data.
+- Charging the padding to the items in the last item blob.
+  A sender's price would then depend on who else is in the block.
+- Carrying a lone item's bytes in calldata.
+  They would stay in history permanently and cost a different and higher price, and the builder would make a choice the sender cannot predict.
+
 ### Pricing per cell, padding and the fee market
 
 An item pays `GAS_PER_BLOB / 64` = 2,048 blob gas, the price of 64 field elements in a blob.
-The padding is the zero cells after the last item: at most 63 cells per block, all in the last item blob.
 
 `blob_gas_used` counts paid blob gas: whole blobs and items, not padding.
 The block limit counts rows: whole blobs and item blobs, padding included.
 The limit bounds what the network carries.
 The fee market moves on what was paid, so a builder cannot raise the blob base fee with unpaid padding.
-The network carries at most 63 unpaid cells per block, less than one blob.
 
 The target stays in blob gas.
 At mainnet's target of 14 blobs (EIP-8135) it is 14 × 131,072 = 1,835,008 blob gas, the blob gas of 896 items.
@@ -611,20 +696,33 @@ EIP-7918 bounds the blob base fee from below at `BLOB_BASE_COST / GAS_PER_BLOB` 
 At that bound an item costs 2,048 / 16 = 128 units of the execution base fee.
 That is an estimate of where the reserve sits, not a price.
 
-### Why items pay intrinsic gas for 80 bytes
+### Under a unified data fee
 
-Each item leaves 80 bytes with the block that stay after the item's data is pruned: its versioned hash in the transaction and its commitment in the envelope.
-The EIP prices them as 80 non-zero bytes of frame data, on both sides of EIP-8141's maximum, so they cost what the same bytes cost as frame data: 1,280 gas, or 5,120 gas when the floor applies.
+Items save fees because calldata is priced in execution gas and blob data in blob gas, two markets with separate limits.
+Ethresear.ch topic 24611 proposes one data fee per byte for calldata and blob data alike.
+Under such a fee, the calldata form of an ERC-8441 announcement would pay for 1,536 more bytes than the item form.
+An item would pay for its 2,048-byte cell and 80 bytes of versioned hash and commitment, so the calldata form would cost less.
+That is an estimate, since the proposal defines no price for items.
+Items would still keep 80 bytes per item in history where the calldata form keeps the 1,568-byte ciphertext.
+Unless such a fee told pruned data from permanent data, items would save history but not fees.
+
+### Why items pay intrinsic gas for their commitment
+
+Each item leaves 80 bytes with the block that stay after its data is pruned: its versioned hash in an item frame and its commitment in the payload envelope.
+EIP-8141 prices the versioned hash as frame data.
+This EIP prices the commitment as 48 non-zero bytes of frame data: 768 gas in `frame_tx_intrinsic_gas`, and 3,072 gas in `calldata_floor_gas`.
+One item in its own frame, with a versioned hash that has no zero byte, then costs 475 + 512 + 768 = 1,755 gas, or 41 × 64 + 3,072 = 5,696 gas where the floor applies, since the frame encodes to 41 bytes (VI-12).
+64 items in one frame cost 82,395 gas, or 328,512 where the floor applies, about 1,287 and 5,133 per item.
 EIP-4844 charges nothing for a blob's 80 bytes, but per unit of blob gas an item adds 64 times as many.
 At 1,344 items per block they would come to 107,520 bytes per block.
 The 64 placement proofs and the degree proof, 64 × 48 + 96 = 3,168 bytes per block with items, are not charged, as a blob's commitment and proofs are not.
 
-### Why `ITEMPARAM` returns the item blob index and the cell, and not the blob's versioned hash
+### Why contracts see versioned hashes only
 
-An item's index among item blobs and its cell depend only on the transactions before it.
-An item blob's commitment depends on the items after it in the same item blob, and its row in the blob list depends on the whole blobs of later transactions.
-If execution could read either, a builder that added a transaction would have to execute the earlier ones again.
-A contract that needs to name an item's data uses the item's versioned hash, which the sender fixed.
+Code sees an item's versioned hash, which the sender fixed, and nothing that depends on the block.
+An item's index among item blobs and its cell depend on the transactions before it, an item blob's commitment on the items after it, and its row in the blob list on the whole blobs of later transactions.
+If execution could read any of them, a builder that added or reordered transactions would have to execute others again, and the public mempool would have to keep them out of the validation prefix.
+A contract names an item by its versioned hash and can open it with the point evaluation precompile.
 
 ### Retention and pruning
 
@@ -632,6 +730,18 @@ Retention is unchanged.
 Item blobs are kept for `MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS` = 4,096 epochs, 4,096 × 32 × 12 s = 1,572,864 s, about 18.2 days.
 After that, the item's versioned hash and commitment remain in history.
 Anyone with a copy of the item can show it is the item by recomputing its commitment.
+
+### Reading items
+
+A reader finds item `k` of a block, counted over `item_hashes(tx)` in block order, in item blob `k // 64`, cell `k % 64`, and the item blobs are the block's last `ceil(N / 64)` blobs.
+`cell_to_item` turns the cell back into the item.
+Within the retention window, a reader that checks the cell against its blob commitment with the cell's proof needs nothing more, since the block's placement check ties that cell to the item commitment.
+A copy from anywhere else is checked by recomputing the item commitment ([Builder and verifier cost](#builder-and-verifier-cost)).
+
+Some applications read every item.
+An ERC-8441 view tag is derived from the payment's secret, which needs the ciphertext, so a scanner reads the item behind every announcement before it can tell which are its own, as ERC-BBBB notes for blobs.
+Such a reader fetches all of a block's items, which also tells the node serving them nothing about which item it wanted.
+How an application recovers data after pruning, e.g., ERC-BBBB's unresolved announcements, belongs to the application.
 
 ### What an item reveals
 
@@ -651,7 +761,7 @@ No party learns more than the public mempool does.
 | who learns the sender of each piece before inclusion | the aggregator, privately | everyone, through the public mempool |
 | payment | outside the protocol | blob gas per item, burned |
 | granularity | one field element | one cell, 64 field elements |
-| on-chain declaration | about 3,500 gas per segment by ERC-8179's estimate | none: the transaction lists the item |
+| on-chain declaration | about 3,500 gas per segment by ERC-8179's estimate | none: an item frame lists the item |
 | protocol change | none | consensus and execution layers |
 
 An aggregator can serve senders whose data is not cell-sized at field-element granularity, and needs no fork.
@@ -663,7 +773,7 @@ dapplion's note "Blob sharing protocol" (hackmd.io) has the publisher sign a KZG
 Items need no shift proof, because the coset encoding makes the commitment hold at every position, and their range proofs are the blobs' own cell proofs, aggregated into 64 per block.
 
 EIP-8142 has the builder pack payload transactions into blobs that a zkEVM proof binds.
-Items share the idea of builder-side packing checked by consensus, with a pairing check in place of a zkEVM proof.
+Items share the idea of builder-side packing checked by consensus, with a pairing check in place of a zkEVM proof, and can move into its blobs ([Placement under EIP-8142](#placement-under-eip-8142)).
 
 The dynamic blob sizing design of ethresear.ch topic 21846 gives each user a blob of its own size and changes sampling to match.
 Items keep the blob size and the sampling unchanged.
@@ -672,6 +782,17 @@ EIP-8479, a draft outside the EIPs repository, would replace KZG with Merkle com
 Its discussion thread describes blobs of variable size; its draft text fixes the blob at 131,072 bytes.
 Items depend on KZG's algebra; see Security Considerations.
 
+### Placement under EIP-8142
+
+EIP-8142 packs a block's transactions into payload blobs, the first `payload_blob_count` blobs of the block, with one partly filled blob at the end.
+The Hegotá meta EIP, [EIP-8081](./eip-8081.md), lists EIP-8142 as declined for inclusion and EIP-8141 as scheduled, so this EIP does not depend on EIP-8142.
+If EIP-8142 activates, items can share its payload blobs, starting at the first cell boundary after the transactions.
+A lone item would then take one cell of a blob the block publishes anyway, and item blobs would no longer be needed.
+Only the placement map changes: item `k` goes to cell `c0 + k` of the payload blobs, where `c0` is the first cell boundary after EIP-8142's 8-byte length header, the block access list and the transactions.
+The placement check of section 6.3 takes any blob commitments, so it applies to payload blobs unchanged.
+EIP-8142's decoder, which accepts only padding after the transactions, would need a section for items, read with `cell_to_item`.
+EIP-8142 charges payload blobs no blob fee; items would still pay theirs.
+
 ### Builder and verifier cost
 
 The builder computes the cell proofs of each item blob, which EIP-7594 has a blob's sender compute for whole blobs.
@@ -679,14 +800,20 @@ With c-kzg-4844 2.1.8 on one thread of an Intel Xeon at 2.30 GHz, `compute_cells
 Item blobs are independent, so the work runs in parallel across them.
 The placement proofs are 64 multi-scalar multiplications of `B` G1 points each, and the degree proof one of 64 G2 points.
 
+The sender computes one commitment per item, and a reader with a copy of an item recomputes it.
+`blob_to_kzg_commitment`, which can run on the item's replica blob, took a median of 0.047 s per blob in the same measurement.
+`compute_item_commitment`, a multi-scalar multiplication of 64 points, gives the same commitment and was not timed.
+
 Every node computes three G1 multi-scalar multiplications, of `B + N + 64`, 64 and `N` points, and four pairings.
 At 21 item blobs, `N` is at most 1,344.
 No production timing has been measured; the reference model's pure-Python pairings are not indicative.
 
 ## Backwards Compatibility
 
-The EIP-8141 payload gains a field, and a frame transaction with seven payload fields is invalid from `FORK_TIMESTAMP`.
-If this EIP activates in the same fork as EIP-8141, no seven-field transaction exists.
+EIP-8141 gains a frame mode.
+Its payload, its signature hash and its encoding of frames are unchanged, so a frame transaction without items is the same byte for byte.
+Before `FORK_TIMESTAMP`, a transaction with an item frame is invalid for its unknown mode.
+Code that iterates over a transaction's frames with `FRAMEPARAM` can meet a mode it did not know before.
 
 The network wrapper gains a version.
 Wrappers of EIP-7594 are unchanged.
@@ -713,7 +840,7 @@ Synthetic item `k` is the 1,984 bytes `SHAKE256("blob-items test vectors: item" 
 | VI-01 | bytes to an item: 31 bytes per field element, byte 0 zero, zero field elements after the data |
 | VI-02 | an item's commitment and versioned hash, unlike the commitment of the item in cell 0 of an otherwise zero blob |
 | VI-03 | an item in cells 0, 1 and 63, and back |
-| VI-04 | placement in block order, item blob indices and cells as `ITEMPARAM` returns them, and the rows that follow 3 whole blobs |
+| VI-04 | placement in block order over item frames, each transaction's first item, and the rows that follow 3 whole blobs |
 | VI-05 | a block of 3 transactions with 70 items in 2 item blobs passes the check |
 | VI-06 | the same block with two items in each other's cells fails |
 | VI-07 | the same block with a non-zero byte in a padding cell fails |
@@ -721,20 +848,24 @@ Synthetic item `k` is the 1,984 bytes `SHAKE256("blob-items test vectors: item" 
 | VI-09 | blob gas per item, per block, and the row limit |
 | VI-10 | the 65-byte ERC-8441 announcement for VI-08's first item |
 | VI-11 | a commitment of degree 64 passes the placement equation and fails the degree check |
+| VI-12 | an item frame's encoding and intrinsic gas, and the item frames that are invalid |
+| VI-13 | a sender alone in its block: one item blob, placed and paid as any other, with 63 unpaid padding cells |
 
 Selected values:
 
 - The ERC-8441 ciphertext of VI-08's first item has item commitment `0x813514dcb141e5d42ddf6ba6dc6a7701d395c38e536a5d693509744498fc0a367538b5e2534a74d2ace758ea31d88e9a` and item versioned hash `0x01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05`.
 - VI-08's block has `blob_gas_used` 80 × 2,048 = 163,840, 2 rows and 48 unpaid padding cells.
 - VI-09 checks 19 whole blobs with 128 items (21 rows) against a maximum of 21, which fits, and 19 whole blobs with 129 items (22 rows), which does not.
-- VI-04's third transaction, after 67 items in earlier transactions, sees its first item at item blob 1, cell 3.
+- VI-04's third transaction follows 67 items in earlier transactions, so its first item lands at item blob 1, cell 3.
+- VI-12's item frame for VI-08's first item encodes to 41 bytes, `0xe8068080c2808080a0` followed by the versioned hash, and with the item's commitment adds 1,755 gas, or 5,696 where the floor applies.
+- VI-13's lone item gives `blob_gas_used` 2,048, 1 row, 63 unpaid padding cells and 65 non-zero cells of 128; it fits beside 20 whole blobs under a maximum of 21, and not beside 21.
 
 ## Reference Implementation
 
 A Python model is in [`assets/eip-IIII/`](../assets/eip-IIII/README.md).
 It uses c-kzg-4844's Python bindings, `ckzg` 2.1.8, for commitments and cell proofs, and `py_ecc` 8.0.0 for group operations and the pairings of the placement check.
-It covers the item encoding, item commitments computed two ways, item blobs, the builder's proofs, the check of section 6.3, the custodian's and the mempool's checks with `verify_cell_kzg_proof_batch`, blob gas, and the ERC-8441 example.
-Its tests include each rejection of the Test Cases section and the colluding degree-64 commitment.
+It covers the item encoding, item commitments computed two ways, the item frame and its rules, item blobs, the builder's proofs, the check of section 6.3, the custodian's and the mempool's checks with `verify_cell_kzg_proof_batch`, blob gas, intrinsic gas, and the ERC-8441 example.
+Its tests include each rejection of the Test Cases section, the colluding degree-64 commitment and a sender alone in its block.
 
 ## Security Considerations
 
@@ -753,6 +884,11 @@ The degree check relies on no one knowing `[tau^i]_2` for any `i` above 64.
 The EIP-4844 ceremony published 65 G2 powers, and `tau` is unknown if any contributor discarded its share.
 Under the algebraic group model, a G2 point anyone can produce is then a combination of the published powers, and the check forces each item polynomial below degree 64.
 A setup with more G2 powers would need the degree proof to change.
+
+### Item frames
+
+An item frame that breaks a rule of section 4.2 makes its transaction invalid, as EIP-8141's other static constraints do.
+Item frames execute no code and read no state, so they add no execution path.
 
 ### Availability
 

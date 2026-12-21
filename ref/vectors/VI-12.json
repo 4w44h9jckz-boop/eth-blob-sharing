@@ -1,0 +1,43 @@
+{
+ "id": "VI-12",
+ "claim": "an item frame lists versioned hashes as its data; with the commitment charge, one item in its own frame adds 1,755 gas, or 5,696 at the floor",
+ "given": {
+  "item_frame_mode": 6,
+  "item_versioned_hash": "01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05"
+ },
+ "expect": {
+  "one_item_frame_rlp": "e8068080c2808080a001192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05",
+  "one_item_frame_bytes": 41,
+  "one_item_frame_gas_standard_floor": [
+   987,
+   2624
+  ],
+  "one_item_with_commitment_gas_standard_floor": [
+   1755,
+   5696
+  ],
+  "sixty_four_item_frame_bytes": 2061,
+  "sixty_four_items_with_commitments_gas_standard_floor": [
+   82395,
+   328512
+  ],
+  "invalid_alone": [
+   "data_not_multiple_of_32",
+   "empty_data",
+   "execution_limit_non_zero",
+   "flags_non_zero",
+   "state_limit_non_zero",
+   "target_set",
+   "value_non_zero",
+   "version_not_0x01"
+  ],
+  "invalid_in_context": [
+   "an item frame after a frame with ATOMIC_BATCH_FLAG",
+   "a proof frame after an item frame (EIP-8141's proof frames lead)",
+   "more than 64 hashes over a transaction's item frames"
+  ]
+ },
+ "wrong": {
+  "payload_field": "a list of versioned hashes as an eighth payload field: it changes the encoding of every frame transaction"
+ }
+}

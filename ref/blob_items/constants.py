@@ -37,7 +37,7 @@ FIELD_ELEMENTS_PER_ITEM = FIELD_ELEMENTS_PER_CELL  # an item is one cell
 BYTES_PER_ITEM = BYTES_PER_CELL  # 2,048
 GAS_PER_ITEM = GAS_PER_BLOB // CELLS_PER_BLOB  # 2,048
 MAX_ITEMS_PER_TRANSACTION = CELLS_PER_BLOB  # 64
-ITEM_DATA_BYTES = 32 + 48  # its versioned hash in the transaction, its commitment with the payload
+ITEM_COMMITMENT_BYTES = 48  # the commitment each item keeps in history; its versioned hash is frame data
 PLACEMENT_CHALLENGE_DOMAIN = b"BLOB_ITEM_PLACEMENT_V1_R"
 PLACEMENT_BATCH_DOMAIN = b"BLOB_ITEM_PLACEMENT_V1_S"
 

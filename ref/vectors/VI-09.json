@@ -50,9 +50,9 @@
    true,
    false
   ],
-  "item_intrinsic_gas_standard_floor": [
-   1280,
-   5120
+  "item_commitment_gas_standard_floor": [
+   768,
+   3072
   ]
  },
  "wrong": {

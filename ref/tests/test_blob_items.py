@@ -11,6 +11,7 @@ import ckzg  # noqa: E402
 
 from blob_items import constants as K  # noqa: E402
 from blob_items import encoding as E  # noqa: E402
+from blob_items import frames as F  # noqa: E402
 from blob_items import gas as G  # noqa: E402
 from blob_items import packing as P  # noqa: E402
 from blob_items import placement as PL  # noqa: E402
@@ -180,8 +181,8 @@ class Placement(unittest.TestCase):
         rng = random.Random(6)
         cls.txs = [
             P.Transaction(blob_count=1, items=[random_item(rng) for _ in range(3)]),
-            P.Transaction(blob_count=0, items=[random_item(rng) for _ in range(64)]),
-            P.Transaction(blob_count=2, items=[random_item(rng) for _ in range(3)]),
+            P.Transaction(blob_count=0, items=[random_item(rng) for _ in range(64)], item_frame_sizes=(32, 32)),
+            P.Transaction(blob_count=2, items=[random_item(rng) for _ in range(3)], item_frame_sizes=(1, 2)),
         ]
         cls.items = P.block_items(cls.txs)
         cls.item_commitments = [compute_item_commitment(i) for i in cls.items]
@@ -207,14 +208,20 @@ class Placement(unittest.TestCase):
         self.assertEqual(placements[69], P.Placement(69, 1, 5))
         self.assertEqual(P.blob_row(3, placements[69]), 4)
 
-    def test_placement_reads_only_earlier_transactions(self):
-        """What ITEMPARAM returns for transaction 2's first item does not change when a later
-        transaction adds whole blobs or items."""
+    def test_position_reads_only_earlier_transactions(self):
+        """Where transaction 2's first item lands does not change when a later transaction adds whole
+        blobs or items; only the item blob's row in the consensus layer's blob list does."""
         here = P.item_placement(self.txs, 2, 0)
         self.assertEqual(here, P.Placement(67, 1, 3))
         later = self.txs + [P.Transaction(blob_count=6, items=[[0] * 64] * 10)]
         self.assertEqual(P.item_placement(later, 2, 0), here)
         self.assertNotEqual(P.blob_row(P.whole_blob_count(later), here), P.blob_row(P.whole_blob_count(self.txs), here))
+
+    def test_block_list_follows_item_frames(self):
+        """The execution layer's list, items(tx) over the block, is the order the builder places."""
+        listed = F.block_item_versioned_hashes([tx.item_frames() for tx in self.txs])
+        self.assertEqual(listed, [kzg_to_versioned_hash(c) for c in self.item_commitments])
+        self.assertEqual([len(tx.item_frames()) for tx in self.txs], [1, 2, 2])
 
     def test_accepts(self):
         self.assertEqual(len(self.blobs), 2)
@@ -380,7 +387,107 @@ class Gas(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.transaction_blob_gas(0, 65)
         self.assertEqual(G.required_max_fee(50_000, 10, 0, 1, 3), 50_000 * 10 + 2048 * 3)
-        self.assertEqual(G.item_intrinsic_gas(1), (1280, 5120))
+
+
+class ItemFrames(unittest.TestCase):
+    VH = bytes.fromhex("01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05")
+
+    def test_stealth_payment_frame(self):
+        """One item in its own frame: 41 bytes encoded, 1,755 gas standard and 5,696 at the floor."""
+        frame = S.payment_item_frame(self.VH)
+        encoded = F.encode_frame(frame)
+        self.assertEqual(encoded[:9].hex(), "e8068080c2808080a0")  # mode, flags, target, limits, value, data
+        self.assertEqual(len(encoded), 41)
+        self.assertEqual(F.frame_intrinsic_gas(frame), (475 + 512, 41 * 64))
+        self.assertEqual(F.item_commitment_gas(1), (768, 3072))
+        self.assertEqual(F.item_frame_gas(frame), (1755, 5696))
+
+    def test_sixty_four_items_in_one_frame(self):
+        frame = F.item_frame([self.VH] * 64)
+        self.assertEqual(len(F.encode_frame(frame)), 2061)
+        self.assertEqual(F.item_frame_gas(frame), (475 + 64 * 1280, 2061 * 64 + 64 * 3072))
+
+    def test_items_follow_frame_order(self):
+        h = [bytes([1, i]) + bytes(30) for i in range(4)]
+        frames = [
+            F.Frame(mode=F.PROOF, data=b"\x20\x20" + bytes(64)),
+            F.Frame(mode=F.VERIFY, flags=3),
+            F.item_frame(h[:2]),
+            F.Frame(mode=F.SENDER, target=bytes(20), value=1),
+            F.item_frame(h[2:]),
+        ]
+        F.check_frames(frames)
+        self.assertEqual(F.transaction_items(frames), h)
+        self.assertEqual(F.transaction_items(frames[:2]), [])
+
+    def test_constraints(self):
+        good = F.item_frame([self.VH])
+        bad = [
+            F.Frame(mode=F.ITEM_FRAME_MODE),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH + b"\x01"),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=b"\x02" + self.VH[1:]),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, target=bytes(20)),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, value=1),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, flags=1),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, limits=(1, 0)),
+            F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, limits=(0, 1)),
+            F.Frame(mode=7, data=self.VH),
+        ]
+        F.check_frames([good])
+        for frame in bad:
+            with self.assertRaises(ValueError):
+                F.check_frames([frame])
+        with self.assertRaises(ValueError):
+            F.check_frames([F.Frame(mode=F.SENDER, flags=F.ATOMIC_BATCH_FLAG), good])
+        with self.assertRaises(ValueError):
+            F.check_frames([good, F.Frame(mode=F.PROOF, data=bytes(66))])
+        F.check_frames([F.item_frame([self.VH] * 32), F.item_frame([self.VH] * 32)])
+        with self.assertRaises(ValueError):
+            F.check_frames([F.item_frame([self.VH] * 32), F.item_frame([self.VH] * 33)])
+
+    def test_wrapper(self):
+        rng = random.Random(15)
+        items = [random_item(rng) for _ in range(3)]
+        tx = P.Transaction(items=items, item_frame_sizes=(2, 1))
+        frames = tx.item_frames()
+        commitments = [compute_item_commitment(i) for i in items]
+        self.assertTrue(F.check_wrapper(frames, items, commitments))
+        self.assertFalse(F.check_wrapper(frames, items[::-1], commitments))
+        self.assertFalse(F.check_wrapper(frames, items[::-1], commitments[::-1]))
+        self.assertFalse(F.check_wrapper(frames, items[:2], commitments[:2]))
+        self.assertTrue(F.check_wrapper([], [], []))
+
+
+class LoneItem(unittest.TestCase):
+    """A sender alone in its block: one item, one item blob, 63 unpaid padding cells."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.item = S.ciphertext_to_item(bytes.fromhex(fixture()["ct"]))
+        cls.blobs = P.build_item_blobs([cls.item])
+        cls.commitment = compute_item_commitment(cls.item)
+        cls.bc, cls.cp = PL.compute_item_blob_commitments_and_cell_proofs(cls.blobs)
+
+    def test_placed_and_paid(self):
+        proofs = PL.aggregate_placement_proofs(self.bc, [self.commitment], self.cp)
+        degree = PL.compute_item_degree_proof(self.bc, [self.commitment], [self.item])
+        self.assertEqual(len(self.blobs), 1)
+        self.assertTrue(PL.verify_item_placement(self.bc, [self.commitment], proofs, degree))
+        self.assertEqual(G.block_blob_gas_used(0, 1), 2048)
+        self.assertEqual(G.block_rows(0, 1), 1)
+        self.assertEqual(G.unpaid_padding_cells(1), 63)
+
+    def test_row_carried(self):
+        """The row's other 63 cells are zero, but its 64 extension cells are not."""
+        cells, _ = ckzg.compute_cells_and_kzg_proofs(self.blobs[0], ckzg_setup())
+        zero = bytes(K.BYTES_PER_CELL)
+        self.assertEqual(sum(c != zero for c in cells[:64]), 1)
+        self.assertEqual(sum(c != zero for c in cells[64:]), 64)
+
+    def test_full_block(self):
+        """Below the maximum a lone item fits; at the maximum it takes a row a whole blob could use."""
+        self.assertTrue(G.block_fits(20, 1, 21))
+        self.assertFalse(G.block_fits(21, 1, 21))
 
 
 class Forms(unittest.TestCase):

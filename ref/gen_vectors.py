@@ -23,6 +23,7 @@ import ckzg  # noqa: E402
 
 from blob_items import constants as K  # noqa: E402
 from blob_items import encoding as E  # noqa: E402
+from blob_items import frames as F  # noqa: E402
 from blob_items import gas as G  # noqa: E402
 from blob_items import packing as P  # noqa: E402
 from blob_items import placement as PL  # noqa: E402
@@ -136,8 +137,8 @@ def small_block() -> list:
     k = iter(range(1000))
     return [
         P.Transaction(blob_count=1, items=[synthetic_item(next(k)) for _ in range(3)]),
-        P.Transaction(blob_count=0, items=[synthetic_item(next(k)) for _ in range(64)]),
-        P.Transaction(blob_count=2, items=[synthetic_item(next(k)) for _ in range(3)]),
+        P.Transaction(blob_count=0, items=[synthetic_item(next(k)) for _ in range(64)], item_frame_sizes=(32, 32)),
+        P.Transaction(blob_count=2, items=[synthetic_item(next(k)) for _ in range(3)], item_frame_sizes=(1, 2)),
     ]
 
 
@@ -146,21 +147,22 @@ def vi04() -> dict:
     whole = P.whole_blob_count(txs)
     placements = P.place_items(len(P.block_items(txs)))
     return {
-        "claim": "placement follows block order: item k of the block goes to item blob k // 64, cell k % 64; item blobs follow the whole blobs in the consensus layer's blob list",
-        "given": {"transactions": [{"blob_count": tx.blob_count, "item_count": len(tx.items)} for tx in txs]},
+        "claim": "placement follows block order: items(tx) lists each transaction's items, in item frame order then data order; item k of the block goes to item blob k // 64, cell k % 64; item blobs follow the whole blobs in the consensus layer's blob list",
+        "given": {"transactions": [{"blob_count": tx.blob_count, "items_per_item_frame": list(tx.item_frame_sizes or (len(tx.items),))} for tx in txs]},
         "expect": {
             "whole_blobs": whole,
             "item_blobs": len({p.item_blob_index for p in placements}),
             "placements_item_blob_cell": [[p.item_blob_index, p.cell_index] for p in placements],
             "blob_rows": [P.blob_row(whole, p) for p in placements],
-            "itemparam_first_item_of_each_transaction": [
-                {"transaction": t, "item_blob_index": pl.item_blob_index, "cell_index": pl.cell_index}
+            "first_item_of_each_transaction": [
+                {"transaction": t, "k": pl.item_index, "item_blob_index": pl.item_blob_index, "cell_index": pl.cell_index}
                 for t, pl in ((t, P.item_placement(txs, t, 0)) for t in range(len(txs)))
             ],
         },
         "wrong": {
             "restart_per_transaction": "each transaction's items starting in a fresh item blob: 3 item blobs here, not 2",
-            "row_for_execution": "an instruction returning the blob row: it would change when a later transaction adds a whole blob",
+            "restart_per_frame": "each item frame's items starting in a fresh item blob: 5 item blobs here, not 2",
+            "position_by_row": "a position counting whole blobs: it would change when a later transaction adds a whole blob",
         },
     }
 
@@ -241,7 +243,7 @@ def vi09() -> dict:
             "blob_gas_used": [G.block_blob_gas_used(w, n) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
             "rows": [G.block_rows(w, n) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
             "fits_max_21": [G.block_fits(w, n, 21) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
-            "item_intrinsic_gas_standard_floor": list(G.item_intrinsic_gas(1)),
+            "item_commitment_gas_standard_floor": list(F.item_commitment_gas(1)),
         },
         "wrong": {"padding_counted": "counting the 48 padding cells of [0, 80] gives 262,144, which a builder could raise without paying"},
     }
@@ -303,10 +305,74 @@ def vi11() -> dict:
     }
 
 
+def vi12() -> dict:
+    vh = eighty_payment_block()["item_versioned_hashes"][0]
+    one = S.payment_item_frame(vh)
+    many = F.item_frame([vh] * 64)
+    invalid = {
+        "empty_data": F.Frame(mode=F.ITEM_FRAME_MODE),
+        "data_not_multiple_of_32": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh + b"\x01"),
+        "version_not_0x01": F.Frame(mode=F.ITEM_FRAME_MODE, data=b"\x02" + vh[1:]),
+        "target_set": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh, target=bytes(20)),
+        "value_non_zero": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh, value=1),
+        "flags_non_zero": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh, flags=1),
+        "execution_limit_non_zero": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh, limits=(1, 0)),
+        "state_limit_non_zero": F.Frame(mode=F.ITEM_FRAME_MODE, data=vh, limits=(0, 1)),
+    }
+    for frame in invalid.values():
+        try:
+            F.check_frames([frame])
+        except ValueError:
+            continue
+        raise AssertionError("accepted an invalid item frame")
+    return {
+        "claim": "an item frame lists versioned hashes as its data; with the commitment charge, one item in its own frame adds 1,755 gas, or 5,696 at the floor",
+        "given": {"item_frame_mode": F.ITEM_FRAME_MODE, "item_versioned_hash": hx(vh)},
+        "expect": {
+            "one_item_frame_rlp": hx(F.encode_frame(one)),
+            "one_item_frame_bytes": len(F.encode_frame(one)),
+            "one_item_frame_gas_standard_floor": list(F.frame_intrinsic_gas(one)),
+            "one_item_with_commitment_gas_standard_floor": list(F.item_frame_gas(one)),
+            "sixty_four_item_frame_bytes": len(F.encode_frame(many)),
+            "sixty_four_items_with_commitments_gas_standard_floor": list(F.item_frame_gas(many)),
+            "invalid_alone": sorted(invalid),
+            "invalid_in_context": [
+                "an item frame after a frame with ATOMIC_BATCH_FLAG",
+                "a proof frame after an item frame (EIP-8141's proof frames lead)",
+                "more than 64 hashes over a transaction's item frames",
+            ],
+        },
+        "wrong": {"payload_field": "a list of versioned hashes as an eighth payload field: it changes the encoding of every frame transaction"},
+    }
+
+
+def vi13() -> dict:
+    item = S.ciphertext_to_item(bytes.fromhex(fixture()["ct"]))
+    case = block_case([P.Transaction(blob_count=0, items=[item])])
+    assert case["valid"]
+    blob = P.build_item_blobs([item])[0]
+    cells, _ = ckzg.compute_cells_and_kzg_proofs(blob, ckzg_setup())
+    zero = bytes(K.BYTES_PER_CELL)
+    return {
+        "claim": "a sender alone in its block: one item blob, placed and checked as any other, paying 2,048 blob gas; the row's other 63 cells are zero and unpaid",
+        "given": {"transactions": "one, with the ERC-8441 ciphertext of fixtures/erc8441-opening.json as its only item, and no blob"},
+        "expect": {
+            **case,
+            "blob_gas_used": G.block_blob_gas_used(0, 1),
+            "rows": G.block_rows(0, 1),
+            "unpaid_padding_cells": G.unpaid_padding_cells(1),
+            "non_zero_cells_of_128": sum(c != zero for c in cells),
+            "fits_with_20_whole_blobs_max_21": G.block_fits(20, 1, 21),
+            "fits_with_21_whole_blobs_max_21": G.block_fits(21, 1, 21),
+        },
+        "wrong": {"padding_charged": "charging the sender for the 63 padding cells: its price would depend on who else is in the block"},
+    }
+
+
 VECTORS = {
     "VI-01": vi01, "VI-02": vi02, "VI-03": vi03, "VI-04": vi04, "VI-05": vi05,
     "VI-06": vi06, "VI-07": vi07, "VI-08": vi08, "VI-09": vi09, "VI-10": vi10,
-    "VI-11": vi11,
+    "VI-11": vi11, "VI-12": vi12, "VI-13": vi13,
 }
 
 

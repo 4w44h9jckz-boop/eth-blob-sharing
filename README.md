@@ -1,6 +1,6 @@
 # eth-blob-sharing
 
-Blob items: sub-blob data in EIP-8141 frame transactions, packed into shared blobs by the builder and checked by every node without blob data.
+Blob items: sub-blob data that EIP-8141 frame transactions list in item frames, packed into shared blobs by the builder and checked by every node without blob data.
 
 | Path | What it is |
 |---|---|

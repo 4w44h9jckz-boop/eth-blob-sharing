@@ -16,35 +16,39 @@ This branch holds the plan only. The work goes on `claude/blob-items`, which sta
 
 ## 2. Design, and what changes from the starting design
 
-The starting design is evaluated as given. A reading of the specs (EIP-7594, consensus-specs Fulu and Gloas) changes four of its six points.
+The starting design is evaluated as given. A reading of the specs (EIP-7594, consensus-specs Fulu and Gloas) changes four of its six points. Later review moved the transaction side to an item frame, following EIP-8288, and centred the EIP on a sender alone in its block (rows 0 and 7).
 
 | Point | Starting design | Plan | Why |
 |---|---|---|---|
+| 0. carrier | the transaction carries its pieces of data | an EIP-8141 item frame, a new frame mode (6, provisional), lists each item's versioned hash; the network wrapper carries the items; the EIP-8141 payload is unchanged | the signature hash has to commit to an item either way, data can leave a transaction only if no execution reads it, and a frame mode leaves EIP-8141's payload, signature hash and encoding unchanged, as EIP-8288's dependency frames do |
 | 1. unit | an item is a whole number of cells | an item is one cell, 64 field elements; longer data is several items | each cell is placed on its own, so packing has no fragmentation |
 | 2. commitment | a hash of the item's cells | a KZG commitment to the item's polynomial of degree below 64, named by its versioned hash | a node that samples columns does not hold the item's cell, so it cannot check a hash; it can check a pairing equation |
 | 2. encoding | the item's bytes sit in the blob verbatim | the item is a polynomial: in cell `j` the blob holds its values on cell `j`'s coset | the cell-proof equation then holds with the item commitment in place of the cell's interpolant, wherever the item lands, so no shift proof is needed |
 | 3. placement | the block carries a table item -> (blob, first cell, count) | placement is a function of block order: the block's `k`-th item goes to item blob `k // 64`, cell `k % 64`; item blobs follow the whole blobs | every free cell is interchangeable under the encoding above, so a table would add bytes and a check without adding a choice |
 | 3. check | cell proofs against the blob commitment | one aggregated cell proof per cell index, at most 64 per block, each the builder's random linear combination of its item blobs' own cell proofs, plus one G2 degree proof per block; every node checks them with four pairings and no blob data | keeps the check off the data, keeps its size independent of the number of items, and uses only the cell-proof equation and EIP-4844's setup; the degree proof stops a colluding sender and builder from using a commitment of degree 64, which passes the cell-proof equation but reads back differently in each cell |
-| 4. execution | an opcode returns the placement | kept: an instruction returns an item's versioned hash, its index among the block's item blobs and its cell index, not its blob's versioned hash | these depend only on earlier transactions; the item blob's commitment depends on later items, and its row on later whole blobs, so exposing either would make a builder re-execute; the announcement names the item by its own versioned hash |
-| 5. pricing | blob gas per cell = GAS_PER_BLOB / 64 | kept: 2,048 blob gas per item; `blob_gas_used` counts paid gas, i.e. whole blobs and items; the per-block maximum counts rows, i.e. whole blobs plus item blobs; padding is the unused tail of the last item blob only | the fee market moves on what was paid, and a builder cannot raise the blob base fee with unpaid padding |
+| 4. execution | an opcode returns the placement | dropped: code reads an item frame's versioned hashes with EIP-8141's `FRAMEPARAM`, `FRAMEDATALOAD` and `FRAMEDATACOPY`, and nothing that depends on the block | an item's position depends on earlier transactions, its blob's commitment on later items, and its row on later whole blobs; exposing any of them would make a builder re-execute after reordering, and the announcement names the item by its own versioned hash |
+| 5. pricing | blob gas per cell = GAS_PER_BLOB / 64 | kept: 2,048 blob gas per item; the item frame pays as EIP-8141 frame data, and each item's 48-byte commitment as 48 more non-zero bytes (768 gas, 3,072 at the floor); `blob_gas_used` counts paid gas, i.e. whole blobs and items; the per-block maximum counts rows, i.e. whole blobs plus item blobs; padding is the unused tail of the last item blob only | the fee market moves on what was paid, and a builder cannot raise the blob base fee with unpaid padding |
 | 6. mempool and FOCIL | to evaluate | items travel in the network wrapper with their commitments; EIP-7805 skips every frame transaction today, so the EIP states the change FOCIL would need | the IL size limit of 8 KiB fits a transaction with an item and its data, which a whole blob never fits |
+| 7. a sender alone | not addressed | the EIP centres on it: a lone item pays 2,048 blob gas like any other, takes one item blob whose 63 other cells are unpaid padding, and counts as one row against the maximum; at the maximum it competes on priority fee | a sender's price does not depend on who else is in the block; letting the last item blob go past the maximum (+1 row, about 4.8% at 21), charging padding, and a calldata fallback were considered and not taken |
 
 Facts this rests on, to be cited in the survey and the EIP:
 - cell `j` of a blob, for `j < 64`, is blob field elements `[64j, 64j + 64)`, and its coset is `h_j * H_64` with `H_64` the 64th roots of unity in bit-reversed order; checked with c-kzg here
 - the setup has 65 G2 powers, so `[tau^64]_2` exists, which every cell proof uses
 - under EIP-7732 the bid carries `blob_kzg_commitments`, the PTC votes `blob_data_available`, and `DataColumnSidecar` drops its commitments and inclusion proof
 - EIP-8141 pays blob gas out of `max_fee` at `blob_base_fee`, and `BLOBHASH` works in every frame but proof frames
+- EIP-8141 lets another EIP add a frame mode; EIP-8288 adds mode 5 for dependencies the block proves in aggregate
+- EIP-8081 lists EIP-8142 as declined for Hegotá and EIP-8141 as scheduled, so the EIP does not depend on EIP-8142 and describes placement under it as forward compatibility
 
 ## 3. Who checks what
 
 | Party | Checks |
 |---|---|
-| sender | computes each item's commitment, e.g., with `blob_to_kzg_commitment` on the item's 64-cell replica |
+| sender | computes each item's commitment, e.g., with `blob_to_kzg_commitment` on the item's 64-cell replica, and lists its versioned hash in an item frame |
 | mempool node | recomputes each item's commitment from its data and checks the versioned hash |
 | builder | builds item blobs, computes their cell proofs (EIP-7594 moved this to senders for whole blobs, so it is a new builder cost), aggregates the 64 placement proofs, computes the degree proof |
 | proposer (ePBS) | commits to the bid, whose `blob_kzg_commitments` include the item blobs; sees no items |
 | PTC | votes `blob_data_available` as today; item blobs are blobs |
-| every node, sampling only | the EL: item gas, row count, item versioned hashes against the commitments the CL passes; the CL: the placement equation and the degree bound, four pairings and multi-scalar multiplications, no blob data |
+| every node, sampling only | the EL: the item frame rules, item gas, row count, the item frames' versioned hashes against the commitments the CL passes; the CL: the placement equation and the degree bound, four pairings and multi-scalar multiplications, no blob data |
 | column custodians | nothing new: their cells verify against the blob commitment as today |
 
 ## 4. Reference model
@@ -56,12 +60,13 @@ Python 3, c-kzg-4844 (`ckzg` 2.1.8) for commitments and cell proofs, `py_ecc` fo
 | `field.py` | BLS scalar field, roots of unity, bit-reversal, the coset of each cell |
 | `encoding.py` | bytes to an item (31 bytes per field element, byte 0 zero), item to polynomial, item to cell `j`, cell `j` back to item |
 | `commitment.py` | item commitment two ways, with c-kzg on the replica blob and as a 64-term MSM on the monomial setup; versioned hash |
+| `frames.py` | EIP-8141 frames as far as items need them: RLP encoding, the item frame and its rules, a transaction's items in frame order, frame intrinsic gas, the wrapper check |
 | `packing.py` | canonical placement, item blobs with zero padding, rows, item blob count |
 | `placement.py` | the builder's aggregated proofs and degree proof; the sampling node's check (pairings, no data); the custodian's check with `verify_cell_kzg_proof_batch` |
-| `gas.py` | blob gas per item, `blob_gas_used`, the row limit, EIP-8141 `required_max_fee` with items |
-| `stealth.py` | ERC-BBBB's 51-field-element layout inside one item, and the 65-byte announcement |
+| `gas.py` | blob gas per item, `blob_gas_used`, the row limit, EIP-8141 `required_max_fee` with items, the commitment charge |
+| `stealth.py` | ERC-BBBB's 51-field-element layout inside one item, the payment's item frame, and the 65-byte announcement |
 
-Tests: round trips of the encoding; commitment equality of the two methods; placement accepted when correct and rejected when one cell is swapped, when an item is moved, when a padding cell is non-zero, when one aggregated proof is wrong; 80 ciphertexts of 1,568 bytes from 80 senders packed into 2 item blobs; gas figures.
+Tests: round trips of the encoding; commitment equality of the two methods; placement accepted when correct and rejected when one cell is swapped, when an item is moved, when a padding cell is non-zero, when one aggregated proof is wrong; 80 ciphertexts of 1,568 bytes from 80 senders packed into 2 item blobs; item frames and their rules; a lone item; gas figures.
 
 ## 5. Vector plan
 
@@ -72,7 +77,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | VI-01 | bytes to item: 31 bytes per field element, byte 0 zero, zero tail | 32 bytes per field element (a value above the modulus) |
 | VI-02 | an item's commitment and versioned hash | committing to the zero-padded blob, or to the item placed verbatim in cell 0 of an otherwise zero blob |
 | VI-03 | item to cell `j` and back, for `j` in 0, 1, 63 | copying the item verbatim into cell `j` |
-| VI-04 | canonical placement of a block's items after its whole blobs | a placement that restarts per transaction |
+| VI-04 | canonical placement of a block's items, over item frames in block order, after its whole blobs | a placement that restarts per transaction or per frame |
 | VI-05 | the aggregated proofs and the placement check, accepted | |
 | VI-06 | the same block with two items swapped, rejected | a check that only compares the multiset of items |
 | VI-07 | a non-zero padding cell, rejected | |
@@ -80,6 +85,8 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | VI-09 | blob gas: per item, per block, row limit | counting padding as paid gas |
 | VI-10 | the 65-byte announcement for VI-08's first item | the 67-byte ERC-BBBB form |
 | VI-11 | a commitment of degree 64 passes the placement equation and fails the degree check | a check without the degree bound |
+| VI-12 | an item frame's encoding and intrinsic gas, and the invalid item frames | the versioned hashes as an eighth payload field |
+| VI-13 | a sender alone in its block: one item blob, 2,048 blob gas, 63 unpaid padding cells, 65 non-zero cells of 128 | charging the padding to the sender |
 
 ## 6. Numbers to derive, not invent
 
@@ -88,6 +95,8 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 - at the EIP-7918 reserve price a blob costs `BLOB_BASE_COST = 8,192` units of execution base fee, so an item costs 128, labelled as an estimate because the reserve is a lower bound the fee market tends towards and not a price
 - announcement gas of the 65-byte form: measured with the reference harness's method on Anvil 1.5.1 at Prague, against the 29,169 and 88,170 rows of ERC-BBBB
 - builder cost of cell proofs per item blob: measured with c-kzg on this machine, labelled with the hardware
+- one item in its own frame: 475 + 512 + 768 = 1,755 gas, or 41 × 64 + 3,072 = 5,696 at the floor; calldata is cheaper below about 110 non-zero bytes, or 89 at the floor
+- a lone item's row: 1 non-zero cell of the original 64 and 64 non-zero extension cells, checked with c-kzg
 
 ## 7. What no fixture can check
 

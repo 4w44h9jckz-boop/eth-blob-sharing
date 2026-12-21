@@ -15,6 +15,9 @@ Items marked "not confirmed" are reported as their source states them.
   - the future-work section of ethresear.ch topic 22659, the builder committing to segments;
   - the open question of ethresear.ch topic 21624, which names a new transaction type as one option.
 - Every application-level design leaves placement unchecked by the protocol, and leaves the aggregator able to drop pieces.
+- EIP-8288 adds an EIP-8141 frame mode, 5, whose frames declare dependencies that the block proves in aggregate and that no EVM code executes.
+  The EIP draft's item frame follows that pattern with mode 6, which is provisional: whether another draft claims mode 6 has not been checked.
+- EIP-8142 (Block-in-Blobs) and the unified data gas of ethresear.ch topic 24611 are the nearest designs that would change where items could go and what they save; EIP-8081 lists EIP-8142 as declined for Hegotá.
 - EIP-7805 (FOCIL) skips every frame transaction and every blob-carrying transaction when it checks inclusion lists, and the Hegotá meta EIP lists it as declined for inclusion while EIP-8141 is scheduled.
 
 ## 2. Constants confirmed
@@ -44,6 +47,14 @@ Items marked "not confirmed" are reported as their source states them.
 | `STANDARD_TOKEN_COST`, `FLOOR_GAS_PER_BYTE` | 4, 64 | EIP-8141's table, from EIP-7976 |
 | blob fees in frame transactions | paid from `max_fee` at `blob_base_fee`, "there is no separate per-blob-gas fee cap"; the payer is the blob-fee payer | EIP-8141 |
 | `BLOBHASH` | works in every frame but proof frames, where it halts | EIP-8141 |
+| frame encoding | `[mode, flags, target, limits, value, data]`; `MAX_FRAMES` 64; `ATOMIC_BATCH_FLAG` `0x4`; `ELIDED_FLAG` `0x40`, valid with no mode | EIP-8141 |
+| frame modes | `DEFAULT` 0, `VERIFY` 1, `SENDER` 2, `PROOF` 3: "These are the only valid `mode` values. An EIP that extends frame transactions with a new mode adds its value to this set" | EIP-8141 |
+| proof elision | the signature hash replaces a proof frame's `data` with its claim and `uint32be(len(proof))`; "The EIP-2718 transaction trie stores the type byte followed by the full transaction payload, proofs included" | EIP-8141 |
+| frame data gas | `tokens_in` is 1 per zero byte and 4 per non-zero byte, times `STANDARD_TOKEN_COST`; the floor charges `FLOOR_GAS_PER_BYTE` per byte of the encoded frame | EIP-8141 |
+| frame receipt | `[status, gas_used, logs]`, with `gas_used` mirroring `limits` (execution, state) | EIP-8141 |
+| introspection | `FRAMEDATALOAD` `0xb1`, `FRAMEDATACOPY` `0xb2`, `FRAMEPARAM` `0xb3`; `FRAMEPARAM_MODE` `0x02`, `FRAMEPARAM_DATA_LENGTH` `0x04` | EIP-8141 |
+| value to another account | `TX_VALUE_COST` 6,000 when a frame sends value to a target other than the sender (EIP-2780) | EIP-8141 |
+| `DEP_VERIFY_FRAME_MODE` | 5; `data` is `96*k` bytes of `(scheme, data_hash, verification_key_hash)` triples, "not executed as EVM code"; `AGGREGATION_INTERVAL` 1,000 ms | EIP-8288 (Draft, created 2026-06-03) |
 | instructions | `APPROVE` `0xaa`, `TXPARAM` `0xb0` to `HASCLAIM` `0xb4`; `TXPARAM` parameters `0x00` to `0x04`, `0x07` (`TXPARAM_BLOB_COUNT`), `0x09` to `0x0B` | EIP-8141 |
 | pure context | "An instruction introduced by a later EIP results in an exceptional halt unless that EIP permits it in the pure context" | EIP-8141 |
 | public mempool | "admits only frame transactions in which the sender approves both execution and payment in one frame" | EIP-8141 |
@@ -57,6 +68,9 @@ Items marked "not confirmed" are reported as their source states them.
 | `EIP7805_FORK_EPOCH` | unscheduled (`2**64 - 1`) | same |
 | mainnet blob schedule | Prague 6 / 9 (EIP-7691); BPO1 10 / 15 (EIP-8134); BPO2 14 / 21 from 2026-01-07 (EIP-8135); BPO3 values are TODO in EIP-8138 | EIP-7607, EIP-8134, EIP-8135, geth mainnet chainspec |
 | Hegotá | EIP-8141 "Scheduled for Inclusion", EIP-7805 and EIP-8142 "Declined for Inclusion" | EIP-8081 (Draft) |
+| Glamsterdam | EIP-7732 and EIP-7928 among "EIPs Scheduled for Inclusion" | EIP-7773 |
+| payload blobs | the first `payload_blob_count` blob commitments; an 8-byte header `[4 bytes BAL length][4 bytes tx length]`, then the BAL and the transactions; "no trailing data allowed" after them | EIP-8142 (Draft, created 2026-01-29) |
+| payload blob limits and fees | `MAX_BLOBS_PER_BLOCK` counts "both payload-blobs and type-3 transaction blobs"; "This EIP does not mandate that payload-blobs pay a per-blob fee"; "payload blobs consume blob gas" | EIP-8142 |
 | sparse blobpool | full fetch with probability 0.15, otherwise sampling; builders "SHOULD permanently act in eager mode" | EIP-8070 (Last Call) |
 | trusted setup | 4,096 G1 Lagrange, 65 G2 and 4,096 G1 monomial points; c-kzg-4844 v2.1.8 `src/trusted_setup.txt`, sha256 `d39b9f2d047cc9dca2de58f264b6a09448ccd34db967881a6713eacacf0f26b7` | c-kzg-4844, checked on load in `../ref/blob_items/kzg.py` |
 
@@ -135,7 +149,9 @@ https://hackmd.io/@dapplion/blob_sharing, undated (it cites ETHGlobal Istanbul 2
 | Item | Source | Relevance |
 |---|---|---|
 | EIP-8479, Post-Quantum PeerDAS | https://ethereum-magicians.org/t/eip-8479-post-quantum-peerdas-and-variable-size-blobs/30167; text on the author's branch, not in `ethereum/EIPs` | Replaces KZG with Merkle roots over 128 cells and a STARK. The thread describes blobs from 2 KiB to 512 KiB; the draft text fixes `BYTES_PER_BLOB` at 131,072 and rejects other sizes. Its frame transaction layout differs from the live EIP-8141. |
-| EIP-8142, Block-in-Blobs | EIP-8142 (Draft) | The builder packs payload transactions into blobs bound by a zkEVM proof. Uses 31 usable bytes per field element. Declined for Hegotá. |
+| EIP-8142, Block-in-Blobs | EIP-8142 (Draft) | The builder packs payload transactions into blobs bound by a zkEVM proof. Uses 31 usable bytes per field element. Declined for Hegotá. Items could share its payload blobs after the transactions; see the EIP draft's Rationale. |
+| EIP-8288, In-mempool signature and proof aggregation | EIP-8288 (Draft) | A frame mode declares a transaction's dependencies, a mempool wrapper carries the proofs, and the block carries one recursive STARK. The pattern the item frame follows. |
+| Blocks Are Dead. Long Live Blobs. | https://ethresear.ch/t/blocks-are-dead-long-live-blobs/24611, Nero_eth (Toni Wahrstätter), 2026-04-07 | Explains EIP-8142 and, in an appendix, a unified data gas: "one dimension for all DA", with its own EIP-1559-style market. Reply 5 asks whether type-3 transactions keep any economic interest under it; unanswered. Reply 6 reports a prototype of EIP-8142 on ethrex and Lighthouse: KZG work in the engine API "adds latency", the BAL "cannot be serialized incrementally", and payload blobs and the blob fee market are "an open research question". |
 | EIP-8256, Blob Streaming | EIP-8256 (Draft) | Ahead-of-time and just-in-time blobs; whole blobs only. |
 | EIP-8070, Sparse Blobpool | EIP-8070 (Last Call) | Cell-level sampling in the blobpool. |
 | EIP-8136, EIP-8371, EIP-8408 | https://eips.ethereum.org/EIPS/eip-8136 and the others | Cell-level networking; none prices or assigns sub-blob data. |
@@ -152,4 +168,6 @@ https://hackmd.io/@dapplion/blob_sharing, undated (it cites ETHGlobal Istanbul 2
 2. EIP-8479's thread and draft text disagree on blob sizes, and the draft is not in `ethereum/EIPs`.
 3. EIP-7805 gives no rationale for skipping blob and frame transactions; only the rule is reported.
 4. Not confirmed: the states of ERCs pull requests #1577, #1578 and #1799; the date of dapplion's note; the Spire posts verbatim.
-5. The ERC-8441 calldata form measured here costs 88,470 gas, where ERC-BBBB reports 88,170. The payment measured here, V5-14 of pq-stealth-scheme5-public, has 10 fewer zero bytes than ERC-BBBB's harness fixture, and 10 bytes × 30 gas at the EIP-7623 floor account for the 300 gas. The blob form reproduces ERC-BBBB's 29,169 exactly. See `../ref/measure/`.
+5. EIP-8141 gives a leanSPHINCS public key as 40 bytes, a 20-byte `PK.seed` and a 20-byte `PK.root`; EIP-8288 lays the key out as `PK.seed (16 bytes) || PK.root (16 bytes)`, 32 bytes. Not resolved here; items do not depend on it.
+6. Whether any draft other than EIP-8288 claims an EIP-8141 frame mode, and so whether mode 6 is free, has not been checked.
+7. The ERC-8441 calldata form measured here costs 88,470 gas, where ERC-BBBB reports 88,170. The payment measured here, V5-14 of pq-stealth-scheme5-public, has 10 fewer zero bytes than ERC-BBBB's harness fixture, and 10 bytes × 30 gas at the EIP-7623 floor account for the 300 gas. The blob form reproduces ERC-BBBB's 29,169 exactly. See `../ref/measure/`.
