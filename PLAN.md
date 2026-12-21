@@ -24,8 +24,8 @@ The starting design is evaluated as given. A reading of the specs (EIP-7594, con
 | 2. commitment | a hash of the item's cells | a KZG commitment to the item's polynomial of degree below 64, named by its versioned hash | a node that samples columns does not hold the item's cell, so it cannot check a hash; it can check a pairing equation |
 | 2. encoding | the item's bytes sit in the blob verbatim | the item is a polynomial: in cell `j` the blob holds its values on cell `j`'s coset | the cell-proof equation then holds with the item commitment in place of the cell's interpolant, wherever the item lands, so no shift proof is needed |
 | 3. placement | the block carries a table item -> (blob, first cell, count) | placement is a function of block order: the block's `k`-th item goes to item blob `k // 64`, cell `k % 64`; item blobs follow the whole blobs | every free cell is interchangeable under the encoding above, so a table would add bytes and a check without adding a choice |
-| 3. check | cell proofs against the blob commitment | one aggregated cell proof per cell index, at most 64 per block, each the builder's random linear combination of its item blobs' own cell proofs; every node checks them with two pairings and no blob data | keeps the check off the data, keeps its size independent of the number of items, and uses only the cell-proof equation and EIP-4844's setup |
-| 4. execution | an opcode returns the placement | kept: an instruction returns an item's versioned hash, its blob's versioned hash and its cell index | the announcement names the item by its own versioned hash, so the stealth case does not need the placement at execution; ERC-8179-style declarations do |
+| 3. check | cell proofs against the blob commitment | one aggregated cell proof per cell index, at most 64 per block, each the builder's random linear combination of its item blobs' own cell proofs, plus one G2 degree proof per block; every node checks them with four pairings and no blob data | keeps the check off the data, keeps its size independent of the number of items, and uses only the cell-proof equation and EIP-4844's setup; the degree proof stops a colluding sender and builder from using a commitment of degree 64, which passes the cell-proof equation but reads back differently in each cell |
+| 4. execution | an opcode returns the placement | kept: an instruction returns an item's versioned hash, its index among the block's item blobs and its cell index, not its blob's versioned hash | these depend only on earlier transactions; the item blob's commitment depends on later items, and its row on later whole blobs, so exposing either would make a builder re-execute; the announcement names the item by its own versioned hash |
 | 5. pricing | blob gas per cell = GAS_PER_BLOB / 64 | kept: 2,048 blob gas per item; `blob_gas_used` counts paid gas, i.e. whole blobs and items; the per-block maximum counts rows, i.e. whole blobs plus item blobs; padding is the unused tail of the last item blob only | the fee market moves on what was paid, and a builder cannot raise the blob base fee with unpaid padding |
 | 6. mempool and FOCIL | to evaluate | items travel in the network wrapper with their commitments; EIP-7805 skips every frame transaction today, so the EIP states the change FOCIL would need | the IL size limit of 8 KiB fits a transaction with an item and its data, which a whole blob never fits |
 
@@ -41,10 +41,10 @@ Facts this rests on, to be cited in the survey and the EIP:
 |---|---|
 | sender | computes each item's commitment, e.g., with `blob_to_kzg_commitment` on the item's 64-cell replica |
 | mempool node | recomputes each item's commitment from its data and checks the versioned hash |
-| builder | builds item blobs, computes their cell proofs (EIP-7594 moved this to senders for whole blobs, so it is a new builder cost), aggregates the 64 placement proofs |
+| builder | builds item blobs, computes their cell proofs (EIP-7594 moved this to senders for whole blobs, so it is a new builder cost), aggregates the 64 placement proofs, computes the degree proof |
 | proposer (ePBS) | commits to the bid, whose `blob_kzg_commitments` include the item blobs; sees no items |
 | PTC | votes `blob_data_available` as today; item blobs are blobs |
-| every node, sampling only | the EL: item gas, row count, item versioned hashes against the commitments the CL passes; the CL: the placement equation, two pairings and multi-scalar multiplications, no blob data |
+| every node, sampling only | the EL: item gas, row count, item versioned hashes against the commitments the CL passes; the CL: the placement equation and the degree bound, four pairings and multi-scalar multiplications, no blob data |
 | column custodians | nothing new: their cells verify against the blob commitment as today |
 
 ## 4. Reference model
@@ -57,7 +57,7 @@ Python 3, c-kzg-4844 (`ckzg` 2.1.8) for commitments and cell proofs, `py_ecc` fo
 | `encoding.py` | bytes to an item (31 bytes per field element, byte 0 zero), item to polynomial, item to cell `j`, cell `j` back to item |
 | `commitment.py` | item commitment two ways, with c-kzg on the replica blob and as a 64-term MSM on the monomial setup; versioned hash |
 | `packing.py` | canonical placement, item blobs with zero padding, rows, item blob count |
-| `placement.py` | the builder's aggregated proofs; the sampling node's check (pairings, no data); the custodian's check with `verify_cell_kzg_proof_batch` |
+| `placement.py` | the builder's aggregated proofs and degree proof; the sampling node's check (pairings, no data); the custodian's check with `verify_cell_kzg_proof_batch` |
 | `gas.py` | blob gas per item, `blob_gas_used`, the row limit, EIP-8141 `required_max_fee` with items |
 | `stealth.py` | ERC-BBBB's 51-field-element layout inside one item, and the 65-byte announcement |
 
@@ -79,6 +79,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | VI-08 | 80 ciphertexts packed into 2 item blobs, with every commitment | 80 one-cell blobs, or 2 blobs at field-element granularity |
 | VI-09 | blob gas: per item, per block, row limit | counting padding as paid gas |
 | VI-10 | the 65-byte announcement for VI-08's first item | the 67-byte ERC-BBBB form |
+| VI-11 | a commitment of degree 64 passes the placement equation and fails the degree check | a check without the degree bound |
 
 ## 6. Numbers to derive, not invent
 
@@ -97,7 +98,11 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | mempool propagation and FOCIL satisfaction | network and policy behaviour |
 | a post-quantum DA layer (EIP-8479) | it replaces KZG, and the placement check would change with it |
 
-## 8. Branches
+## 8. Preamble
+
+`requires: 4844, 7594, 7732, 8141`. EIP-7732 is included because the placement check runs in its payload envelope, and the item blobs sit in its bid's `blob_kzg_commitments`.
+
+## 9. Branches
 
 - `claude/blob-items-plan`: this file
 - `claude/blob-items`: the work, starting from this branch
