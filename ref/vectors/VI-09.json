@@ -1,0 +1,61 @@
+{
+ "id": "VI-09",
+ "claim": "blob gas: 2,048 per item; a block's blob_gas_used counts paid gas; rows count whole blobs and item blobs",
+ "given": {
+  "cases": [
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    80
+   ],
+   [
+    2,
+    130
+   ],
+   [
+    19,
+    128
+   ],
+   [
+    19,
+    129
+   ]
+  ]
+ },
+ "expect": {
+  "per_item": 2048,
+  "per_51_field_elements_for_comparison": 1632,
+  "per_blob": 131072,
+  "blob_gas_used": [
+   2048,
+   163840,
+   528384,
+   2752512,
+   2754560
+  ],
+  "rows": [
+   1,
+   2,
+   5,
+   21,
+   22
+  ],
+  "fits_max_21": [
+   true,
+   true,
+   true,
+   true,
+   false
+  ],
+  "item_intrinsic_gas_standard_floor": [
+   1280,
+   5120
+  ]
+ },
+ "wrong": {
+  "padding_counted": "counting the 48 padding cells of [0, 80] gives 262,144, which a builder could raise without paying"
+ }
+}

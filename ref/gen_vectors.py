@@ -1,0 +1,295 @@
+"""Generate the blob-items test vectors into vectors/, one JSON file per vector and a manifest.
+
+Each file is {"id", "claim", "given", "expect", "wrong"?}: the claim, its inputs, the expected output,
+and where useful the wrong outputs it tells apart. Item data that is not in a file is derived from a
+stated rule, so another implementation can rebuild it:
+
+    synthetic item k:  bytes_to_item(SHAKE256("blob-items test vectors: item" || u16be(k), 1984))
+
+    python3 gen_vectors.py           # write vectors/
+    python3 gen_vectors.py --check   # regenerate and compare with vectors/
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import ckzg  # noqa: E402
+
+from blob_items import constants as K  # noqa: E402
+from blob_items import encoding as E  # noqa: E402
+from blob_items import gas as G  # noqa: E402
+from blob_items import packing as P  # noqa: E402
+from blob_items import placement as PL  # noqa: E402
+from blob_items import stealth as S  # noqa: E402
+from blob_items.commitment import compute_item_commitment, kzg_to_versioned_hash  # noqa: E402
+from blob_items.examples import STAND_IN_LABEL, eighty_payment_block, fixture  # noqa: E402
+from blob_items.kzg import ckzg_setup  # noqa: E402
+
+OUT = HERE / "vectors"
+ITEM_LABEL = b"blob-items test vectors: item"
+
+
+def synthetic_item(k: int) -> list:
+    return E.bytes_to_item(hashlib.shake_256(ITEM_LABEL + k.to_bytes(2, "big")).digest(K.USABLE_BYTES_PER_ITEM))
+
+
+def hx(b: bytes) -> str:
+    return b.hex()
+
+
+def fe_hex(values: list) -> str:
+    return E.field_elements_to_bytes(values).hex()
+
+
+def sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def block_case(transactions: list, data_items: list = None, padding_patch: tuple = None) -> dict:
+    """Commitments, blobs and proofs for a block; `data_items` places other data than the
+    transactions declare, and `padding_patch` = (blob, byte offset, value) writes into padding."""
+    items = P.block_items(transactions)
+    item_commitments = [compute_item_commitment(i) for i in items]
+    blobs = P.build_item_blobs(data_items if data_items is not None else items)
+    if padding_patch:
+        b, off, v = padding_patch
+        blob = bytearray(blobs[b])
+        blob[off] = v
+        blobs[b] = bytes(blob)
+    blob_commitments, cell_proofs = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+    proofs = PL.aggregate_placement_proofs(blob_commitments, item_commitments, cell_proofs)
+    return {
+        "item_versioned_hashes": [hx(kzg_to_versioned_hash(c)) for c in item_commitments],
+        "item_kzg_commitments": [hx(c) for c in item_commitments],
+        "item_blob_sha256": [sha(b) for b in blobs],
+        "item_blob_kzg_commitments": [hx(c) for c in blob_commitments],
+        "placement_challenge_r": hex(PL.compute_placement_challenge(blob_commitments, item_commitments)),
+        "item_placement_proofs": [hx(p) for p in proofs],
+        "valid": PL.verify_item_placement(blob_commitments, item_commitments, proofs),
+    }
+
+
+def vi01() -> dict:
+    data = bytes(range(100))
+    item = E.bytes_to_item(data)
+    wrong = int.from_bytes(b"\xff" * 32, "big")
+    return {
+        "claim": "bytes to an item: 31 bytes in bytes 1 to 31 of each field element, byte 0 zero, then zero field elements",
+        "given": {"data": hx(data)},
+        "expect": {"item": fe_hex(item), "non_zero_field_elements": sum(1 for v in item if v)},
+        "wrong": {
+            "packing_32_bytes": "32 bytes per field element: data starting 0xff..ff gives " + hex(wrong) + ", above BLS_MODULUS",
+            "above_modulus": wrong >= K.BLS_MODULUS,
+        },
+    }
+
+
+def vi02() -> dict:
+    ct_item = S.ciphertext_to_item(bytes.fromhex(fixture()["ct"]))
+    item = synthetic_item(0)
+    rows = {}
+    for name, it in (("synthetic_item_0", item), ("erc8441_ciphertext", ct_item)):
+        c = compute_item_commitment(it)
+        zero_padded = E.field_elements_to_bytes(it) + bytes(K.BYTES_PER_BLOB - K.BYTES_PER_CELL)
+        rows[name] = {
+            "item_sha256": sha(E.field_elements_to_bytes(it)),
+            "item_kzg_commitment": hx(c),
+            "item_versioned_hash": hx(kzg_to_versioned_hash(c)),
+            "replica_blob_sha256": sha(E.item_replica_blob(it)),
+            "wrong_zero_padded_blob_commitment": hx(ckzg.blob_to_kzg_commitment(zero_padded, ckzg_setup())),
+        }
+    return {
+        "claim": "the item commitment is the KZG commitment to the item's polynomial of degree below 64, i.e. blob_to_kzg_commitment of its replica blob; its versioned hash is kzg_to_versioned_hash",
+        "given": {"items": "synthetic item 0, and the ERC-8441 ciphertext of fixtures/erc8441-opening.json as an item"},
+        "expect": rows,
+        "wrong": {
+            "zero_padded_blob": "the commitment of a blob holding the item verbatim in cell 0 and zeros elsewhere: it verifies only in cell 0",
+            "hash": "sha256 of the item: a node without the cell cannot relate it to the blob commitment",
+        },
+    }
+
+
+def vi03() -> dict:
+    item = synthetic_item(1)
+    return {
+        "claim": "placed in cell j, an item is its polynomial's values on cell j's coset; cell 0 holds it verbatim, and reading cell j back gives the item",
+        "given": {"item": fe_hex(item)},
+        "expect": {f"cell_{j}": fe_hex(E.item_to_cell(item, j)) for j in (0, 1, 63)},
+        "wrong": {"verbatim_in_cell_1": "the item's own values in cell 1: the cell's interpolant is then not the item's polynomial, and the placement check fails (test_rejects_verbatim_item)"},
+    }
+
+
+def small_block() -> list:
+    k = iter(range(1000))
+    return [
+        P.Transaction(blob_count=1, items=[synthetic_item(next(k)) for _ in range(3)]),
+        P.Transaction(blob_count=0, items=[synthetic_item(next(k)) for _ in range(64)]),
+        P.Transaction(blob_count=2, items=[synthetic_item(next(k)) for _ in range(3)]),
+    ]
+
+
+def vi04() -> dict:
+    txs = small_block()
+    placements = P.place_items(P.whole_blob_count(txs), len(P.block_items(txs)))
+    restart = []
+    for t, tx in enumerate(txs):
+        for i in range(len(tx.items)):
+            restart.append([t, i])
+    return {
+        "claim": "placement follows block order: item k of the block goes to blob whole_blobs + k // 64, cell k % 64",
+        "given": {"transactions": [{"blob_count": tx.blob_count, "item_count": len(tx.items)} for tx in txs]},
+        "expect": {
+            "whole_blobs": 3,
+            "item_blobs": 2,
+            "placements_blob_cell": [[p.blob_index, p.cell_index] for p in placements],
+        },
+        "wrong": {"restart_per_transaction": "each transaction's items starting in a fresh item blob: 3 item blobs here, not 2"},
+    }
+
+
+def vi05() -> dict:
+    case = block_case(small_block())
+    assert case["valid"]
+    return {
+        "claim": "the builder's 64 aggregated proofs pass the placement check, with no blob data",
+        "given": {"transactions": "VI-04's, with synthetic items 0 to 69 in block order"},
+        "expect": case,
+    }
+
+
+def vi06() -> dict:
+    txs = small_block()
+    items = P.block_items(txs)
+    moved = list(items)
+    moved[3], moved[4] = moved[4], moved[3]
+    case = block_case(txs, data_items=moved)
+    assert not case["valid"]
+    return {
+        "claim": "a block whose item blob holds two items in each other's cells fails, though it holds the same items",
+        "given": {"transactions": "VI-05's", "item_blobs": "built with items 3 and 4 exchanged"},
+        "expect": case,
+        "wrong": {"multiset_check": "a check that every item is somewhere in the item blobs would accept"},
+    }
+
+
+def vi07() -> dict:
+    txs = small_block()
+    case = block_case(txs, padding_patch=(1, 2048 * 10 + 31, 1))
+    assert not case["valid"]
+    return {
+        "claim": "a padding cell after the last item must be zero",
+        "given": {"transactions": "VI-05's", "item_blobs": "item blob 1 with byte 31 of cell 10 set to 0x01"},
+        "expect": case,
+    }
+
+
+def vi08() -> dict:
+    b = eighty_payment_block()
+    assert PL.verify_item_placement(b["item_blob_commitments"], b["item_commitments"], b["placement_proofs"])
+    return {
+        "claim": "80 ERC-8441 ciphertexts from 80 transactions fill 2 item blobs, 64 and 16 items, and pass the placement check",
+        "given": {
+            "ciphertext_0": "fixtures/erc8441-opening.json ct (pq-stealth-scheme5-public V5-14)",
+            "ciphertexts_1_to_79": "SHAKE256(" + STAND_IN_LABEL.decode() + " || u16be(i), 1568)",
+            "transactions": "80, each with one item and no blob",
+        },
+        "expect": {
+            "item_versioned_hashes": [hx(v) for v in b["item_versioned_hashes"]],
+            "item_kzg_commitments": [hx(c) for c in b["item_commitments"]],
+            "item_blob_sha256": [sha(x) for x in b["item_blobs"]],
+            "item_blob_kzg_commitments": [hx(c) for c in b["item_blob_commitments"]],
+            "item_placement_proofs": [hx(p) for p in b["placement_proofs"]],
+            "blob_gas_used": G.block_blob_gas_used(0, 80),
+            "rows": G.block_rows(0, 80),
+            "unpaid_padding_cells": G.unpaid_padding_cells(80),
+            "valid": True,
+        },
+        "wrong": {
+            "one_blob_each": "80 rows and 80 * 131,072 blob gas",
+            "field_element_packing": "2 blobs as well (80 * 51 = 4,080 field elements fit one blob), at 80 * 1,632 blob gas, but placement not checkable without the data",
+        },
+    }
+
+
+def vi09() -> dict:
+    return {
+        "claim": "blob gas: 2,048 per item; a block's blob_gas_used counts paid gas; rows count whole blobs and item blobs",
+        "given": {"cases": [[0, 1], [0, 80], [2, 130], [19, 128], [19, 129]]},
+        "expect": {
+            "per_item": K.GAS_PER_ITEM,
+            "per_51_field_elements_for_comparison": G.field_element_range_blob_gas(51),
+            "per_blob": K.GAS_PER_BLOB,
+            "blob_gas_used": [G.block_blob_gas_used(w, n) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
+            "rows": [G.block_rows(w, n) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
+            "fits_max_21": [G.block_fits(w, n, 21) for w, n in ([0, 1], [0, 80], [2, 130], [19, 128], [19, 129])],
+            "item_intrinsic_gas_standard_floor": list(G.item_intrinsic_gas(1)),
+        },
+        "wrong": {"padding_counted": "counting the 48 padding cells of [0, 80] gives 262,144, which a builder could raise without paying"},
+    }
+
+
+def vi10() -> dict:
+    b = eighty_payment_block()
+    fx = fixture()
+    epk = bytes.fromhex(fx["epk"])
+    e = S.item_form(epk, b["item_versioned_hashes"][0])
+    measured = json.loads((HERE / "measure" / "measured.json").read_text())
+    return {
+        "claim": "the item form of an ERC-8441 announcement is epk || item_versioned_hash, 65 bytes",
+        "given": {"epk": hx(epk), "item_versioned_hash": hx(b["item_versioned_hashes"][0])},
+        "expect": {
+            "ephemeralPubKey": hx(e),
+            "length": len(e),
+            "announce_gas_prague_measured": {k: v["gas_used"] for k, v in measured["rows"].items()},
+        },
+        "wrong": {"blob_form": "ERC-BBBB's 67-byte epk || versioned_hash || u16be(index)", "calldata_form": "ERC-8441's 1,601-byte epk || ct"},
+    }
+
+
+VECTORS = {
+    "VI-01": vi01, "VI-02": vi02, "VI-03": vi03, "VI-04": vi04, "VI-05": vi05,
+    "VI-06": vi06, "VI-07": vi07, "VI-08": vi08, "VI-09": vi09, "VI-10": vi10,
+}
+
+
+def generate() -> dict:
+    files = {}
+    for vid, fn in VECTORS.items():
+        body = {"id": vid, **fn()}
+        files[f"{vid}.json"] = json.dumps(body, indent=1) + "\n"
+    manifest = {
+        "generator": "ref/gen_vectors.py",
+        "trusted_setup": "c-kzg-4844 v2.1.8 src/trusted_setup.txt, sha256 d39b9f2d047cc9dca2de58f264b6a09448ccd34db967881a6713eacacf0f26b7",
+        "files": {name: hashlib.sha256(text.encode()).hexdigest() for name, text in files.items()},
+    }
+    files["manifest.json"] = json.dumps(manifest, indent=1) + "\n"
+    return files
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    files = generate()
+    if args.check:
+        bad = [n for n, t in files.items() if not (OUT / n).exists() or (OUT / n).read_text() != t]
+        if bad:
+            print("differs:", ", ".join(bad), file=sys.stderr)
+            return 1
+        print("vectors match")
+        return 0
+    OUT.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (OUT / name).write_text(text)
+    print("wrote", len(files), "files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

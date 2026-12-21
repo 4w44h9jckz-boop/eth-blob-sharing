@@ -1,0 +1,29 @@
+{
+ "hardfork": "prague",
+ "tool": "anvil and cast, Foundry 1.5.1",
+ "announcer": "0x55649E01B5Df198D18D95b5cc5051630cfD45564",
+ "announcer_code_sha256": "97b1a2b6e83d4d2d1184c28bfafe24df2463fcaec94e655b2b56ba5fc52a1b17",
+ "fixture": "fixtures/erc8441-opening.json",
+ "item_versioned_hash": "01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05",
+ "blob_form_versioned_hash": "014588867645d86b30e14f1df5f097dcbbeb7e5bc8510f7995c88ba18ff3c92b",
+ "rows": {
+  "calldata_form": {
+   "ephemeral_pub_key_bytes": 1601,
+   "calldata_bytes": 1860,
+   "zero_bytes": 231,
+   "gas_used": 88470
+  },
+  "blob_form": {
+   "ephemeral_pub_key_bytes": 67,
+   "calldata_bytes": 324,
+   "zero_bytes": 229,
+   "gas_used": 29169
+  },
+  "item_form": {
+   "ephemeral_pub_key_bytes": 65,
+   "calldata_bytes": 324,
+   "zero_bytes": 229,
+   "gas_used": 29169
+  }
+ }
+}

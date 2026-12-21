@@ -1,0 +1,27 @@
+{
+ "id": "VI-02",
+ "claim": "the item commitment is the KZG commitment to the item's polynomial of degree below 64, i.e. blob_to_kzg_commitment of its replica blob; its versioned hash is kzg_to_versioned_hash",
+ "given": {
+  "items": "synthetic item 0, and the ERC-8441 ciphertext of fixtures/erc8441-opening.json as an item"
+ },
+ "expect": {
+  "synthetic_item_0": {
+   "item_sha256": "7d7807fb573231edb7ff66791a09ce6c6d43c6f6058c5a990ffc8a42195646d1",
+   "item_kzg_commitment": "8a17e18455c17903a87a7f689929b65b9a28eed0a80847d0f8fa4bcfc6726b6c9dbbe8b20bfbd74626cd79e22349cc85",
+   "item_versioned_hash": "01d99a6136c5bc24fa9ba6dc630b4a39b441319937564b92ba4938b56d861240",
+   "replica_blob_sha256": "68c3d05ca17e8a9efc4000fdb5befe14366e7eb39361a63ca6c7ab6935ad82c8",
+   "wrong_zero_padded_blob_commitment": "b616375a81aee778f0bec515139fc6afec0d73bb7753cd0fd787e0abc0f0b3cbe09b9cc324b24ca4eccca49d3213b128"
+  },
+  "erc8441_ciphertext": {
+   "item_sha256": "8668b58ef58a8b14a791e0e4d8683ab94556f7f45ede94fa3018743ecebefa39",
+   "item_kzg_commitment": "813514dcb141e5d42ddf6ba6dc6a7701d395c38e536a5d693509744498fc0a367538b5e2534a74d2ace758ea31d88e9a",
+   "item_versioned_hash": "01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05",
+   "replica_blob_sha256": "6a2bad01d4a93ba15e848ccb8c26616958d5c628748f8e5ca8118c343286e518",
+   "wrong_zero_padded_blob_commitment": "b61467d51c36826067de887d8e04eb61624258034293c59f47e37b9d3c3b257fbe852d9b4f58efa617bf97c764e30af5"
+  }
+ },
+ "wrong": {
+  "zero_padded_blob": "the commitment of a blob holding the item verbatim in cell 0 and zeros elsewhere: it verifies only in cell 0",
+  "hash": "sha256 of the item: a node without the cell cannot relate it to the blob commitment"
+ }
+}
