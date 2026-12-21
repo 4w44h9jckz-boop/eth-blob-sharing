@@ -2,11 +2,11 @@
  "id": "VI-12",
  "claim": "an item frame lists versioned hashes as its data; with the commitment charge, one item in its own frame adds 1,755 gas, or 5,696 at the floor",
  "given": {
-  "item_frame_mode": 6,
+  "item_frame_mode": 7,
   "item_versioned_hash": "01192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05"
  },
  "expect": {
-  "one_item_frame_rlp": "e8068080c2808080a001192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05",
+  "one_item_frame_rlp": "e8078080c2808080a001192d2896ea77aad5a156a27182c137909a402eba7d3bc070066d59fee0ee05",
   "one_item_frame_bytes": 41,
   "one_item_frame_gas_standard_floor": [
    987,

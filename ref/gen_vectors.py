@@ -15,6 +15,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -369,10 +370,52 @@ def vi13() -> dict:
     }
 
 
+def vi14() -> dict:
+    """Errors in cell 2 of both item blobs of VI-05's block that cancel in an unweighted sum."""
+    txs = small_block()
+    items = P.block_items(txs)
+    item_commitments = [compute_item_commitment(i) for i in items]
+    j = 2
+    delta = synthetic_item(1000)
+    data = list(items)
+    data[j] = [(v + d) % K.BLS_MODULUS for v, d in zip(items[j], delta)]
+    data[K.CELLS_PER_BLOB + j] = [(v - d) % K.BLS_MODULUS for v, d in zip(items[K.CELLS_PER_BLOB + j], delta)]
+    blobs = P.build_item_blobs(data)
+    bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+    proofs = PL.aggregate_placement_proofs(bc, item_commitments, cp)
+    degree = PL.compute_item_degree_proof(bc, item_commitments, items)
+    with mock.patch.object(PL, "compute_placement_challenge", return_value=1):
+        unweighted_proofs = PL.aggregate_placement_proofs(bc, item_commitments, cp)
+        unweighted = PL.verify_placement_equation(bc, item_commitments, unweighted_proofs)
+    case = {
+        "item_blob_sha256": [sha(b) for b in blobs],
+        "item_blob_kzg_commitments": [hx(c) for c in bc],
+        "placement_challenge_r": hex(PL.compute_placement_challenge(bc, item_commitments)),
+        "item_placement_proofs": [hx(p) for p in proofs],
+        "placement_equation": PL.verify_placement_equation(bc, item_commitments, proofs),
+        "degree_bound": PL.verify_degree_bound(bc, item_commitments, degree),
+        "valid": PL.verify_item_placement(bc, item_commitments, proofs, degree),
+    }
+    assert not case["placement_equation"] and case["degree_bound"] and not case["valid"] and unweighted
+    return {
+        "claim": "the check weights item blob b by r^b: errors in cell 2 of both item blobs that cancel in an unweighted sum are rejected",
+        "given": {
+            "transactions": "VI-05's",
+            "delta": "synthetic item 1000, as a polynomial of degree below 64",
+            "item_blobs": "cell 2 of item blob 0 holds item 2 + delta, and cell 2 of item blob 1 holds item 66 - delta, both on coset 2; every other cell as in VI-05",
+        },
+        "expect": case,
+        "wrong": {
+            "unweighted": "the same check with r fixed to 1, and proofs aggregated with weight 1, accepts",
+            "unweighted_item_placement_proofs": [hx(p) for p in unweighted_proofs],
+        },
+    }
+
+
 VECTORS = {
     "VI-01": vi01, "VI-02": vi02, "VI-03": vi03, "VI-04": vi04, "VI-05": vi05,
     "VI-06": vi06, "VI-07": vi07, "VI-08": vi08, "VI-09": vi09, "VI-10": vi10,
-    "VI-11": vi11, "VI-12": vi12, "VI-13": vi13,
+    "VI-11": vi11, "VI-12": vi12, "VI-13": vi13, "VI-14": vi14,
 }
 
 

@@ -1,6 +1,6 @@
 {
  "source": {
-  "repository": "https://github.com/4w44h9jckz-boop/pq-stealth-scheme5-public",
+  "repository": "https://github.com/namnc/pq-stealth-scheme5-public",
   "commit": "eae09a95e02cff7a820be00d0193608799f61e0b",
   "files": [
    "vectors/section-5.json (VB-02, given.calldata_form, i.e. V5-14's opening)",

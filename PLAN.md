@@ -1,6 +1,6 @@
 # Plan: blob items, sub-blob data in transactions
 
-This branch holds the plan only. The work goes on `claude/blob-items`, which starts from this commit. If the work changes a decision below, the work branch updates this file in the same commit.
+The plan branch holds this file only. The work branch starts from it, and if the work changes a decision below, the work branch updates this file in the same commit.
 
 ## 1. Deliverables
 
@@ -20,14 +20,14 @@ The starting design is evaluated as given. A reading of the specs (EIP-7594, con
 
 | Point | Starting design | Plan | Why |
 |---|---|---|---|
-| 0. carrier | the transaction carries its pieces of data | an EIP-8141 item frame, a new frame mode (6, provisional), lists each item's versioned hash; the network wrapper carries the items; the EIP-8141 payload is unchanged | the signature hash has to commit to an item either way, data can leave a transaction only if no execution reads it, and a frame mode leaves EIP-8141's payload, signature hash and encoding unchanged, as EIP-8288's dependency frames do |
-| 1. unit | an item is a whole number of cells | an item is one cell, 64 field elements; longer data is several items | each cell is placed on its own, so packing has no fragmentation |
+| 0. carrier | the transaction carries its pieces of data | an EIP-8141 item frame, a new frame mode (7, provisional; drafts claim 4, 5, 6 and 8), lists each item's versioned hash; the network wrapper carries the items; the EIP-8141 payload is unchanged | the signature hash has to commit to an item either way, data can leave a transaction only if no execution reads it, and a frame mode leaves EIP-8141's payload, signature hash and encoding unchanged, as EIP-8288's dependency frames do |
+| 1. unit | an item is a whole number of cells | an item is one cell, 64 field elements; longer data is several items | each cell is placed on its own, so packing has no fragmentation; smaller units must be power-of-two cosets, and for a 51-field-element ciphertext the first that saves anything, 8 elements, saves 12.5% of the blob gas for 7 commitments instead of 1 |
 | 2. commitment | a hash of the item's cells | a KZG commitment to the item's polynomial of degree below 64, named by its versioned hash | a node that samples columns does not hold the item's cell, so it cannot check a hash; it can check a pairing equation |
 | 2. encoding | the item's bytes sit in the blob verbatim | the item is a polynomial: in cell `j` the blob holds its values on cell `j`'s coset | the cell-proof equation then holds with the item commitment in place of the cell's interpolant, wherever the item lands, so no shift proof is needed |
 | 3. placement | the block carries a table item -> (blob, first cell, count) | placement is a function of block order: the block's `k`-th item goes to item blob `k // 64`, cell `k % 64`; item blobs follow the whole blobs | every free cell is interchangeable under the encoding above, so a table would add bytes and a check without adding a choice |
 | 3. check | cell proofs against the blob commitment | one aggregated cell proof per cell index, at most 64 per block, each the builder's random linear combination of its item blobs' own cell proofs, plus one G2 degree proof per block; every node checks them with four pairings and no blob data | keeps the check off the data, keeps its size independent of the number of items, and uses only the cell-proof equation and EIP-4844's setup; the degree proof stops a colluding sender and builder from using a commitment of degree 64, which passes the cell-proof equation but reads back differently in each cell |
 | 4. execution | an opcode returns the placement | dropped: code reads an item frame's versioned hashes with EIP-8141's `FRAMEPARAM`, `FRAMEDATALOAD` and `FRAMEDATACOPY`, and nothing that depends on the block | an item's position depends on earlier transactions, its blob's commitment on later items, and its row on later whole blobs; exposing any of them would make a builder re-execute after reordering, and the announcement names the item by its own versioned hash |
-| 5. pricing | blob gas per cell = GAS_PER_BLOB / 64 | kept: 2,048 blob gas per item; the item frame pays as EIP-8141 frame data, and each item's 48-byte commitment as 48 more non-zero bytes (768 gas, 3,072 at the floor); `blob_gas_used` counts paid gas, i.e. whole blobs and items; the per-block maximum counts rows, i.e. whole blobs plus item blobs; padding is the unused tail of the last item blob only | the fee market moves on what was paid, and a builder cannot raise the blob base fee with unpaid padding |
+| 5. pricing | blob gas per cell = GAS_PER_BLOB / 64 | kept: 2,048 blob gas per item; the item frame pays as EIP-8141 frame data, and each item's 48-byte commitment as 48 more non-zero bytes (768 gas, 3,072 at the floor); `blob_gas_used` counts paid gas, i.e., whole blobs and items; the per-block maximum counts rows, i.e., whole blobs plus item blobs; padding is the unused tail of the last item blob only | the fee market moves on what was paid, and a builder cannot raise the blob base fee with unpaid padding, but blocks that pay the target on average can carry up to 63/64 of a row more, about 15 rows at a target of 14, which the EIP states |
 | 6. mempool and FOCIL | to evaluate | items travel in the network wrapper with their commitments; EIP-7805 skips every frame transaction today, so the EIP states the change FOCIL would need | the IL size limit of 8 KiB fits a transaction with an item and its data, which a whole blob never fits |
 | 7. a sender alone | not addressed | the EIP centres on it: a lone item pays 2,048 blob gas like any other, takes one item blob whose 63 other cells are unpaid padding, and counts as one row against the maximum; at the maximum it competes on priority fee | a sender's price does not depend on who else is in the block; letting the last item blob go past the maximum (+1 row, about 4.8% at 21), charging padding, and a calldata fallback were considered and not taken |
 
@@ -87,6 +87,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | VI-11 | a commitment of degree 64 passes the placement equation and fails the degree check | a check without the degree bound |
 | VI-12 | an item frame's encoding and intrinsic gas, and the invalid item frames | the versioned hashes as an eighth payload field |
 | VI-13 | a sender alone in its block: one item blob, 2,048 blob gas, 63 unpaid padding cells, 65 non-zero cells of 128 | charging the padding to the sender |
+| VI-14 | errors in cell 2 of both item blobs that cancel in an unweighted sum fail | a check without the weights `r^b`, which accepts |
 
 ## 6. Numbers to derive, not invent
 
@@ -105,6 +106,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | availability of an item blob | DAS is probabilistic and network-wide; the model checks placement only |
 | the PTC and fork-choice timing under ePBS | consensus-client behaviour, not a function of the block |
 | mempool propagation and FOCIL satisfaction | network and policy behaviour |
+| distributed column publishing | item blobs are never in a blobpool, so `engine_getBlobsV2` cannot supply them and their columns depend on the builder; the EIP states this, and no fixture measures it |
 | a post-quantum DA layer (EIP-8479) | it replaces KZG, and the placement check would change with it |
 
 ## 8. Preamble
@@ -113,6 +115,6 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 
 ## 9. Branches
 
-- `claude/blob-items-plan`: this file
-- `claude/blob-items`: the work, starting from this branch
+- a plan branch: this file
+- a work branch: the work, starting from the plan branch
 - no pull request unless asked

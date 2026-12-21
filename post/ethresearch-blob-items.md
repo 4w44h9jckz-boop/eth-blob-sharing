@@ -60,7 +60,7 @@ For a stealth payment, one frame transaction does everything:
 |---|---|---|
 | proof, if the signature scheme uses one | `PROOF` | proves the sender's signature |
 | validation | `VERIFY` | approves the sender and payer |
-| item | `ITEM` (6, provisional) | lists the ciphertext's item versioned hash |
+| item | `ITEM` (7, provisional) | lists the ciphertext's item versioned hash |
 | payment | `SENDER` | sends value to the stealth address |
 | announcement | `SENDER` | calls the ERC-5564 Announcer with `epk || item_versioned_hash`, 65 bytes |
 
@@ -176,6 +176,7 @@ A transaction is either included with every item placed and available, or not in
 - the block limit counts rows (whole blobs plus item blobs, padding included), so it bounds what the network carries
 - padding is at most 63 cells per block, all in the last item blob
 - the target stays in blob gas: 14 blobs is 1,835,008 blob gas, i.e. 896 items' worth
+- padding is not paid, so blocks that pay the target on average can carry up to 63/64 of a row more without moving the fee: about 15 rows at a target of 14, about 7% more data than the fee market sees
 - each item leaves 80 bytes onchain after its data is pruned, a 32-byte versioned hash and a 48-byte commitment; the hash pays as frame data and we charge the commitment as 48 more non-zero bytes
 - one item in its own frame costs 475 + 512 + 768 = 1,755 gas, or 5,696 at the calldata floor; 64 items in one frame cost 82,395 gas, about 1,287 per item
 
@@ -264,14 +265,16 @@ Items would still keep 80 bytes in history where calldata keeps 1,568, so a unif
 
 ## Costs and open questions
 
-- cell granularity costs a payload of 51 field elements about 25% more than an exact range (2,048 vs 1,632 blob gas), and fits 64 per blob where 80 would fit; is one cell the right unit, or is there a cheap way to go below it
+- cell granularity costs a payload of 51 field elements about 25% more than an exact range (2,048 vs 1,632 blob gas), and fits 64 per blob where 80 would fit
+- smaller units do not pay for ERC-8441: a unit has to be a coset of power-of-two size, so 32- and 16-element units still round 51 up to 64, and 8-element units reach 56, saving 12.5% of the blob gas for 7 commitments instead of 1 (560 bytes kept onchain instead of 80, and 7,680 more gas), plus proofs the builder would compute outside PeerDAS
 - the builder computes the cell proofs of item blobs, which EIP-7594 has senders compute for whole blobs; we measured 0.205 to 0.295 s per item blob on one thread of a 2.3 GHz Xeon with c-kzg 2.1.8, independent across blobs; is that acceptable within ePBS deadlines at 21 item blobs
 - validators run three MSMs (up to about 1,400 points) and four pairings per block with items; we have not measured this with a production library
 - items are fetched in full in the mempool (up to 131,072 bytes per transaction), not sampled as EIP-8070 samples blobs
+- PeerDAS nodes publish columns themselves when `engine_getBlobsV2` returns all of a block's blobs from their own blobpool, and it returns nothing if one is missing; item blobs are never in a blobpool, so a block with items depends on the builder for all its columns, and a node that holds all the items would still need 0.205 to 0.295 s per item blob for the cell proofs; how much does that matter for liveness, and should item blobs get their own publishing path
 - inclusion lists (FOCIL, EIP-7805) skip frame transactions today; if they covered them, an inclusion list of 8 KiB could carry a transaction with at most three items in wrapper form, which no blob transaction fits
 - everything here leans on KZG: the coset encoding, the aggregated cell proofs, and the degree bound from the setup's 65 G2 powers; a post-quantum DA layer such as EIP-8479 would need a different placement check, and we would like to know how one could look
 - at a full block, should a lone item's row be allowed past the maximum, or is competing on tip the right answer
-- frame mode 6 is a placeholder; EIP-8288 takes 5, and we have not checked other drafts
+- frame mode 7 is a placeholder: drafts already claim 4 (EIP-7906), 5 (both EIP-8288 and EIP-8209), 6 (EIP-8209) and 8 (EIP-8425), and EIP-8141 may want a registry of modes
 
 ## Links
 

@@ -87,7 +87,7 @@ Names not defined here come from:
 | `ITEMS_PER_BLOB` | `FIELD_ELEMENTS_PER_BLOB // FIELD_ELEMENTS_PER_ITEM` (64) | |
 | `GAS_PER_ITEM` | `GAS_PER_BLOB // ITEMS_PER_BLOB` (2,048) | blob gas |
 | `MAX_ITEMS_PER_TX` | `ITEMS_PER_BLOB` (64) | |
-| `ITEM_FRAME_MODE` | 6 | frame mode, provisional |
+| `ITEM_FRAME_MODE` | 7 | frame mode, provisional |
 | `ITEM_COMMITMENT_BYTES` | 48 | the commitment each item keeps in the payload envelope |
 | `MAX_ITEM_COMMITMENTS_PER_BLOCK` | `MAX_BLOB_COMMITMENTS_PER_BLOCK * ITEMS_PER_BLOB` | an SSZ list limit, not a block limit |
 | `PLACEMENT_CHALLENGE_DOMAIN` | `b'BLOB_ITEM_PLACEMENT_V1_R'` | |
@@ -95,8 +95,8 @@ Names not defined here come from:
 | `G2_POINT_AT_INFINITY` | `b'\xc0' + b'\x00' * 95` | the compressed G2 point at infinity |
 | `ITEM_WRAPPER_VERSION` | 2 | |
 
-[EIP-8288](./eip-8288.md) adds frame mode 5.
-Whether another EIP claims mode 6 has not been checked.
+Drafts in the EIPs repository, at commit `9d3f9505` of 2026-12-20, claim frame modes 4 (`ASSERT`, [EIP-7906](./eip-7906.md)), 5 (`DEP_VERIFY_FRAME_MODE`, [EIP-8288](./eip-8288.md), and `COMMIT`, [EIP-8209](./eip-8209.md)), 6 (`REVEAL`, EIP-8209) and 8 (`RECOVER`, [EIP-8425](./eip-8425.md)).
+EIP-8288 and EIP-8209 both claim 5, and none claims 7.
 
 ### 3. Items
 
@@ -572,6 +572,13 @@ A payload that is not a multiple of 64 field elements pays for up to 63 unused o
 An ERC-8441 ciphertext uses 51 of an item's 64 field elements, so it pays 2,048 blob gas where an exact range would pay 51 × 131,072 / 4,096 = 1,632, about 25% more.
 A blob holds 64 such ciphertexts as items, where 4,096 // 51 = 80 would fit field element by field element.
 
+A unit smaller than a cell would also have to be a coset on which `x^m` is constant, so its size `m` divides 64 and is a power of two.
+With units of 32 or 16 field elements, the ciphertext still takes 64.
+With units of 8 it takes 7 units, 56 field elements, and pays 12.5% less blob gas, 256 of 2,048.
+It would then need 7 commitments: 7 × 80 = 560 bytes kept on-chain per payment instead of 80, and, at this EIP's charge, 6 × (512 + 768) = 7,680 more gas.
+The builder would also compute proofs against `x^8 - h^8`, which EIP-7594's cell proofs do not provide.
+One cell is the unit that suits ERC-8441 ciphertexts.
+
 ### Why a KZG commitment per item, and not a hash
 
 A node that samples columns does not hold an item's cell, so it cannot check a hash of the item.
@@ -691,6 +698,13 @@ The fee market moves on what was paid, so a builder cannot raise the blob base f
 The target stays in blob gas.
 At mainnet's target of 14 blobs (EIP-8135) it is 14 × 131,072 = 1,835,008 blob gas, the blob gas of 896 items.
 Whole blobs and items pay the same blob base fee per unit of blob gas.
+
+A block with `w` whole blobs and `n` items pays for `w + n / 64` blobs and carries `w + ceil(n / 64)` rows: its paid blob gas rounded up to a whole row.
+So a block carries less than one row more than it pays for.
+Blocks that pay the target on average leave the blob base fee where it is, and can still carry up to 63/64 of a row more than the target on average.
+At mainnet's target of 14 blobs that is up to about 15 rows, about 7% more data than the fee market accounts for.
+The maximum still bounds every block.
+Computing `excess_blob_gas` from rows would close the gap, but would let a builder add up to 63 cells to the excess with one item; this EIP keeps it on paid blob gas.
 
 EIP-7918 bounds the blob base fee from below at `BLOB_BASE_COST / GAS_PER_BLOB` = 1/16 of the execution base fee per unit of blob gas.
 At that bound an item costs 2,048 / 16 = 128 units of the execution base fee.
@@ -850,6 +864,7 @@ Synthetic item `k` is the 1,984 bytes `SHAKE256("blob-items test vectors: item" 
 | VI-11 | a commitment of degree 64 passes the placement equation and fails the degree check |
 | VI-12 | an item frame's encoding and intrinsic gas, and the item frames that are invalid |
 | VI-13 | a sender alone in its block: one item blob, placed and paid as any other, with 63 unpaid padding cells |
+| VI-14 | errors in cell 2 of both item blobs that cancel in an unweighted sum fail; the same check with `r` fixed to 1 would accept |
 
 Selected values:
 
@@ -857,7 +872,7 @@ Selected values:
 - VI-08's block has `blob_gas_used` 80 × 2,048 = 163,840, 2 rows and 48 unpaid padding cells.
 - VI-09 checks 19 whole blobs with 128 items (21 rows) against a maximum of 21, which fits, and 19 whole blobs with 129 items (22 rows), which does not.
 - VI-04's third transaction follows 67 items in earlier transactions, so its first item lands at item blob 1, cell 3.
-- VI-12's item frame for VI-08's first item encodes to 41 bytes, `0xe8068080c2808080a0` followed by the versioned hash, and with the item's commitment adds 1,755 gas, or 5,696 where the floor applies.
+- VI-12's item frame for VI-08's first item encodes to 41 bytes, `0xe8078080c2808080a0` followed by the versioned hash, and with the item's commitment adds 1,755 gas, or 5,696 where the floor applies.
 - VI-13's lone item gives `blob_gas_used` 2,048, 1 row, 63 unpaid padding cells and 65 non-zero cells of 128; it fits beside 20 whole blobs under a maximum of 21, and not beside 21.
 
 ## Reference Implementation
@@ -865,7 +880,7 @@ Selected values:
 A Python model is in [`assets/eip-IIII/`](../assets/eip-IIII/README.md).
 It uses c-kzg-4844's Python bindings, `ckzg` 2.1.8, for commitments and cell proofs, and `py_ecc` 8.0.0 for group operations and the pairings of the placement check.
 It covers the item encoding, item commitments computed two ways, the item frame and its rules, item blobs, the builder's proofs, the check of section 6.3, the custodian's and the mempool's checks with `verify_cell_kzg_proof_batch`, blob gas, intrinsic gas, and the ERC-8441 example.
-Its tests include each rejection of the Test Cases section, the colluding degree-64 commitment and a sender alone in its block.
+Its tests include each rejection of the Test Cases section, the colluding degree-64 commitment, errors that cancel without the weights `r^b`, and a sender alone in its block.
 
 ## Security Considerations
 
@@ -877,6 +892,7 @@ If some cell does not hold its item, the combination `sum_b r^b (C_b - K_{64b+j}
 `s` is a hash of `r` and the 64 proofs, and combining the 64 equations adds at most `63 / BLS_MODULUS`.
 If some item polynomial has a coefficient of degree 64 or more, the combination `sum_k r^k Q_k` has one with probability at least `1 - (N - 1) / BLS_MODULUS`.
 Beyond these bounds, soundness rests on KZG binding under the assumptions EIP-4844 and EIP-7594 already rely on.
+The weights `r^b` are needed: errors in the same cell of two item blobs can cancel in an unweighted sum (VI-14).
 
 ### The degree bound and the setup
 
@@ -901,6 +917,15 @@ Neither holds without the other, and the payload is valid only with both.
 
 The builder computes cell proofs it did not compute before, 0.205 s to 0.295 s per item blob on one thread in the measurement above.
 A builder that cannot compute them in time can leave out transactions with items, as it can leave out any transaction.
+
+### Distributed publishing
+
+Under EIP-7594, a consensus client that receives a block can take its blobs, each with its cell proofs, from its own execution client's blobpool with `engine_getBlobsV2`, and publish their columns itself.
+It does so only if it retrieves all of the block's blobs, and `engine_getBlobsV2` returns `null` if any is missing (execution-apis `src/engine/osaka.md` at commit `074c220c`; consensus-specs Fulu `p2p-interface.md` at `518f3954`, "Distributed blob publishing using blobs retrieved from local execution-layer client").
+Item blobs are never in a blobpool, so a block with items gets no distributed publishing under that rule, and all its columns depend on the builder publishing them.
+A data column sidecar holds one column of every blob in the block, so the whole blobs alone do not complete a sidecar either.
+A node that holds all of a block's items from the mempool can rebuild the item blobs, but it has to compute their cell proofs, 0.205 s to 0.295 s per item blob on one thread by the measurement above.
+`engine_getBlobsV3` returns the blobs a node has and `null` for the others; whether nodes could publish partial columns from it is left to the networking specification.
 
 ### Validator load
 

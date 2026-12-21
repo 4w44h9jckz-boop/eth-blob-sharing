@@ -2,8 +2,9 @@
 
 EIP-8141 encodes frames as [[mode, flags, target, limits, value, data], ...] with limits =
 [execution, state], and accepts the modes DEFAULT 0, VERIFY 1, SENDER 2 and PROOF 3. Another EIP
-adds a mode by adding its value to that set; EIP-8288 adds 5. This EIP adds ITEM_FRAME_MODE, whose
-value here is provisional.
+adds a mode by adding its value to that set. Drafts in ethereum/EIPs claim 4 (EIP-7906), 5 (EIP-8288
+and EIP-8209), 6 (EIP-8209) and 8 (EIP-8425). This EIP adds ITEM_FRAME_MODE, whose value here, 7, is
+provisional.
 
 An item frame's data is the concatenation of 32-byte versioned hashes. The frame is not executed. A
 transaction's items are the hashes of its item frames, in frame order and then in data order, and
@@ -33,7 +34,7 @@ ATOMIC_BATCH_FLAG = 1 << 2
 FRAME_TX_PER_FRAME_COST = 475
 
 # This EIP, provisional
-ITEM_FRAME_MODE = 6
+ITEM_FRAME_MODE = 7
 
 VALID_MODES = (DEFAULT, VERIFY, SENDER, PROOF, ITEM_FRAME_MODE)
 

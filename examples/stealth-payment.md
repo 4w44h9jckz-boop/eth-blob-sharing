@@ -5,7 +5,7 @@ Every value comes from the reference model in `../ref/` and can be rebuilt with 
 
 ## 1. The payment
 
-The payment is the opening of vector V5-14 in pq-stealth-scheme5-public at commit `eae09a95e02cff7a820be00d0193608799f61e0b`, file `vectors/section-5.json`, vector VB-02, `given.calldata_form`.
+The payment is the opening of vector V5-14 in [pq-stealth-scheme5-public](https://github.com/namnc/pq-stealth-scheme5-public) at commit `eae09a95e02cff7a820be00d0193608799f61e0b`, file `vectors/section-5.json`, vector VB-02, `given.calldata_form`.
 It is copied to `../ref/fixtures/erc8441-opening.json`.
 
 | Field | Value |
@@ -41,11 +41,11 @@ One EIP-8141 frame transaction pays the stealth address, announces the payment a
 |---|---|---|---|
 | proof, if the sender's signature scheme uses one | `PROOF` | the scheme's verifier | the proof |
 | validation | `VERIFY` | the sender | as EIP-8141 specifies |
-| item | `ITEM_FRAME_MODE` (6) | none | the item versioned hash, 32 bytes |
+| item | `ITEM_FRAME_MODE` (7, provisional) | none | the item versioned hash, 32 bytes |
 | payment | `SENDER` | the stealth address | none, with the payment as `value` |
 | announcement | `SENDER` | the ERC-5564 Announcer | `announce(3, stealthAddress, ephemeralPubKey, metadata)` with the item form of section 4 |
 
-The item frame encodes to 41 bytes, `0xe8068080c2808080a0` followed by the item versioned hash (vector VI-12).
+The item frame encodes to 41 bytes, `0xe8078080c2808080a0` followed by the item versioned hash (vector VI-12).
 It executes nothing and its receipt has status 1 and no gas used.
 The announcement repeats the versioned hash so that readers of the Announcer's logs find the item without reading the transaction.
 

@@ -3,6 +3,7 @@
 import random
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -285,6 +286,31 @@ class Placement(unittest.TestCase):
         own = list(self.cell_proofs[0][:64])
         self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, own, self.degree_proof))
 
+    def test_rejects_errors_that_cancel_without_weights(self):
+        """Why the check weights item blob b by r^b.
+
+        Cell 2 of item blob 0 holds item 2 plus a polynomial delta, and cell 2 of item blob 1 holds
+        item 66 minus delta, both as polynomials on coset 2. Each cell is wrong, but the unweighted
+        sum (C_0 - K_2) + (C_1 - K_66) still vanishes on coset 2, and the sum of the two cells' own
+        proofs proves it. With the weights, the sum on coset 2 is (1 - r) delta, and the check
+        rejects. The same check with r fixed to 1 accepts."""
+        j = 2
+        delta = random_item(random.Random(14))
+        plus = [(v + d) % K.BLS_MODULUS for v, d in zip(self.items[j], delta)]
+        minus = [(v - d) % K.BLS_MODULUS for v, d in zip(self.items[K.CELLS_PER_BLOB + j], delta)]
+        blobs = []
+        for blob, item in ((self.blobs[0], plus), (self.blobs[1], minus)):
+            b = bytearray(blob)
+            b[K.BYTES_PER_CELL * j : K.BYTES_PER_CELL * (j + 1)] = E.field_elements_to_bytes(E.item_to_cell(item, j))
+            blobs.append(bytes(b))
+        bc, proofs, degree = self.rebuild(blobs, self.item_commitments, self.items)
+        self.assertFalse(PL.verify_placement_equation(bc, self.item_commitments, proofs))
+        self.assertTrue(PL.verify_degree_bound(bc, self.item_commitments, degree))
+        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs, degree))
+        with mock.patch.object(PL, "compute_placement_challenge", return_value=1):
+            bc1, proofs1, _ = self.rebuild(blobs, self.item_commitments, self.items)
+            self.assertTrue(PL.verify_placement_equation(bc1, self.item_commitments, proofs1))
+
     def test_rejects_counts(self):
         d = self.degree_proof
         self.assertFalse(PL.verify_item_placement(self.blob_commitments[:1], self.item_commitments, self.proofs, d))
@@ -396,7 +422,7 @@ class ItemFrames(unittest.TestCase):
         """One item in its own frame: 41 bytes encoded, 1,755 gas standard and 5,696 at the floor."""
         frame = S.payment_item_frame(self.VH)
         encoded = F.encode_frame(frame)
-        self.assertEqual(encoded[:9].hex(), "e8068080c2808080a0")  # mode, flags, target, limits, value, data
+        self.assertEqual(encoded[:9].hex(), "e8078080c2808080a0")  # mode, flags, target, limits, value, data
         self.assertEqual(len(encoded), 41)
         self.assertEqual(F.frame_intrinsic_gas(frame), (475 + 512, 41 * 64))
         self.assertEqual(F.item_commitment_gas(1), (768, 3072))
@@ -431,7 +457,7 @@ class ItemFrames(unittest.TestCase):
             F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, flags=1),
             F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, limits=(1, 0)),
             F.Frame(mode=F.ITEM_FRAME_MODE, data=self.VH, limits=(0, 1)),
-            F.Frame(mode=7, data=self.VH),
+            F.Frame(mode=9, data=self.VH),  # a mode this model does not accept
         ]
         F.check_frames([good])
         for frame in bad:

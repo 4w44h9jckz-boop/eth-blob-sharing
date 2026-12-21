@@ -18,9 +18,9 @@ The EIP links to this directory as `../assets/eip-IIII/`, where it would sit in 
 | `blob_items/stealth.py` | an ERC-8441 ciphertext as one item, the payment's item frame, and the 65-byte item form of its announcement |
 | `blob_items/examples.py` | the 80-payment block used by the tests, the vectors and `../examples/stealth-payment.md` |
 | `blob_items/trusted_setup.txt` | c-kzg-4844 v2.1.8 `src/trusted_setup.txt`, sha256 `d39b9f2d...26b7`, checked on load |
-| `fixtures/erc8441-opening.json` | a real ERC-8441 payment and ERC-BBBB's measured gas, from pq-stealth-scheme5-public at `eae09a9` |
-| `tests/test_blob_items.py` | 52 tests, including a colluding sender and builder with a commitment of degree 64, and a sender alone in its block |
-| `gen_vectors.py`, `vectors/` | VI-01 to VI-13 and their manifest |
+| `fixtures/erc8441-opening.json` | a real ERC-8441 payment and ERC-BBBB's measured gas, from [pq-stealth-scheme5-public](https://github.com/namnc/pq-stealth-scheme5-public) at `eae09a9` |
+| `tests/test_blob_items.py` | 53 tests, including a colluding sender and builder with a commitment of degree 64, errors that cancel without the weights `r^b`, and a sender alone in its block |
+| `gen_vectors.py`, `vectors/` | VI-01 to VI-14 and their manifest |
 | `measure/announce_gas.py`, `measure/measured.json` | announcement gas of the three forms on Anvil at Prague |
 | `measure/builder_cost.py`, `measure/builder_cost.json` | the builder's c-kzg time per item blob, with precompute 0 and 8 |
 

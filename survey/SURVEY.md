@@ -16,7 +16,7 @@ Items marked "not confirmed" are reported as their source states them.
   - the open question of ethresear.ch topic 21624, which names a new transaction type as one option.
 - Every application-level design leaves placement unchecked by the protocol, and leaves the aggregator able to drop pieces.
 - EIP-8288 adds an EIP-8141 frame mode, 5, whose frames declare dependencies that the block proves in aggregate and that no EVM code executes.
-  The EIP draft's item frame follows that pattern with mode 6, which is provisional: whether another draft claims mode 6 has not been checked.
+  The EIP draft's item frame follows that pattern with mode 7, which is provisional: at commit `9d3f9505` of `ethereum/EIPs` (2026-12-20), drafts claim modes 4 (EIP-7906), 5 (EIP-8288 and EIP-8209), 6 (EIP-8209) and 8 (EIP-8425), and none claims 7.
 - EIP-8142 (Block-in-Blobs) and the unified data gas of ethresear.ch topic 24611 are the nearest designs that would change where items could go and what they save; EIP-8081 lists EIP-8142 as declined for Hegotá.
 - EIP-7805 (FOCIL) skips every frame transaction and every blob-carrying transaction when it checks inclusion lists, and the Hegotá meta EIP lists it as declined for inclusion while EIP-8141 is scheduled.
 
@@ -54,6 +54,7 @@ Items marked "not confirmed" are reported as their source states them.
 | frame receipt | `[status, gas_used, logs]`, with `gas_used` mirroring `limits` (execution, state) | EIP-8141 |
 | introspection | `FRAMEDATALOAD` `0xb1`, `FRAMEDATACOPY` `0xb2`, `FRAMEPARAM` `0xb3`; `FRAMEPARAM_MODE` `0x02`, `FRAMEPARAM_DATA_LENGTH` `0x04` | EIP-8141 |
 | value to another account | `TX_VALUE_COST` 6,000 when a frame sends value to a target other than the sender (EIP-2780) | EIP-8141 |
+| frame modes claimed by drafts | `ASSERT` 4 (EIP-7906, created 2025-02-21); `COMMIT` 0x05 and `REVEAL` 0x06 (EIP-8209, created 2026-04-01); `RECOVER` 0x08 (EIP-8425, created 2026-09-27); none claims 7 | `ethereum/EIPs` at `9d3f9505`, 2026-12-20, all Draft |
 | `DEP_VERIFY_FRAME_MODE` | 5; `data` is `96*k` bytes of `(scheme, data_hash, verification_key_hash)` triples, "not executed as EVM code"; `AGGREGATION_INTERVAL` 1,000 ms | EIP-8288 (Draft, created 2026-06-03) |
 | instructions | `APPROVE` `0xaa`, `TXPARAM` `0xb0` to `HASCLAIM` `0xb4`; `TXPARAM` parameters `0x00` to `0x04`, `0x07` (`TXPARAM_BLOB_COUNT`), `0x09` to `0x0B` | EIP-8141 |
 | pure context | "An instruction introduced by a later EIP results in an exceptional halt unless that EIP permits it in the pure context" | EIP-8141 |
@@ -71,6 +72,8 @@ Items marked "not confirmed" are reported as their source states them.
 | Glamsterdam | EIP-7732 and EIP-7928 among "EIPs Scheduled for Inclusion" | EIP-7773 |
 | payload blobs | the first `payload_blob_count` blob commitments; an 8-byte header `[4 bytes BAL length][4 bytes tx length]`, then the BAL and the transactions; "no trailing data allowed" after them | EIP-8142 (Draft, created 2026-01-29) |
 | payload blob limits and fees | `MAX_BLOBS_PER_BLOCK` counts "both payload-blobs and type-3 transaction blobs"; "This EIP does not mandate that payload-blobs pay a per-blob fee"; "payload blobs consume blob gas" | EIP-8142 |
+| `engine_getBlobsV2` | consensus layer clients MAY use it "to fetch blobs from the execution layer blob pool"; returns each blob with `CELLS_PER_EXT_BLOB` cell proofs, or `null` "in case of any missing" blob; `engine_getBlobsV3` returns partial results | execution-apis `src/engine/osaka.md` at `074c220c` |
+| distributed blob publishing | "Honest nodes SHOULD query `engine_getBlobsV2` as soon as they receive a valid `beacon_block` or `data_column_sidecar`"; "If ALL blobs matching `kzg_commitments` are retrieved, they should convert the response to data columns" and publish them | consensus-specs Fulu `p2p-interface.md` at `518f3954` |
 | sparse blobpool | full fetch with probability 0.15, otherwise sampling; builders "SHOULD permanently act in eager mode" | EIP-8070 (Last Call) |
 | trusted setup | 4,096 G1 Lagrange, 65 G2 and 4,096 G1 monomial points; c-kzg-4844 v2.1.8 `src/trusted_setup.txt`, sha256 `d39b9f2d047cc9dca2de58f264b6a09448ccd34db967881a6713eacacf0f26b7` | c-kzg-4844, checked on load in `../ref/blob_items/kzg.py` |
 
@@ -169,5 +172,5 @@ https://hackmd.io/@dapplion/blob_sharing, undated (it cites ETHGlobal Istanbul 2
 3. EIP-7805 gives no rationale for skipping blob and frame transactions; only the rule is reported.
 4. Not confirmed: the states of ERCs pull requests #1577, #1578 and #1799; the date of dapplion's note; the Spire posts verbatim.
 5. EIP-8141 gives a leanSPHINCS public key as 40 bytes, a 20-byte `PK.seed` and a 20-byte `PK.root`; EIP-8288 lays the key out as `PK.seed (16 bytes) || PK.root (16 bytes)`, 32 bytes. Not resolved here; items do not depend on it.
-6. Whether any draft other than EIP-8288 claims an EIP-8141 frame mode, and so whether mode 6 is free, has not been checked.
-7. The ERC-8441 calldata form measured here costs 88,470 gas, where ERC-BBBB reports 88,170. The payment measured here, V5-14 of pq-stealth-scheme5-public, has 10 fewer zero bytes than ERC-BBBB's harness fixture, and 10 bytes × 30 gas at the EIP-7623 floor account for the 300 gas. The blob form reproduces ERC-BBBB's 29,169 exactly. See `../ref/measure/`.
+6. Two drafts claim EIP-8141 frame mode 5: EIP-8288 (`DEP_VERIFY_FRAME_MODE`) and EIP-8209 (`COMMIT`). Not resolved here; items use 7.
+7. The ERC-8441 calldata form measured here costs 88,470 gas, where ERC-BBBB reports 88,170. The payment measured here, V5-14 of pq-stealth-scheme5-public (https://github.com/namnc/pq-stealth-scheme5-public, commit `eae09a9`), has 10 fewer zero bytes than ERC-BBBB's harness fixture, and 10 bytes × 30 gas at the EIP-7623 floor account for the 300 gas. The blob form reproduces ERC-BBBB's 29,169 exactly. See `../ref/measure/`.
