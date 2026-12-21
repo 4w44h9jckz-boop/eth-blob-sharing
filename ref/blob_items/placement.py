@@ -9,6 +9,14 @@ cell-proof equation of EIP-7594 holds with K in place of the interpolant's commi
 The builder combines the 64 cells of each index j across item blobs with powers of a Fiat-Shamir
 challenge r, so a block carries 64 proofs whatever its item count. Each is a sum of the item blobs'
 own cell proofs. A node checks all 64 with a second challenge s and two pairings, with no blob data.
+
+The equation says nothing about K's degree. A sender could sign a commitment of degree 64 or more;
+the equation would still pass with the cell holding that polynomial's values on coset j, but the
+bytes read from the cell would then depend on j. The builder therefore adds one G2 point per block,
+D = [tau * sum_k r^k Q_k(tau)]_2, built from the setup's G2 powers 1 to 64. A node checks
+    e(sum_k r^k K_k, [tau]_2) == e([1]_1, D)
+with two more pairings. D exists only if every Q_k has degree below 64, since the setup has no G2
+power above 64.
 """
 
 import hashlib
@@ -18,19 +26,27 @@ import ckzg
 from .constants import (
     BLS_MODULUS,
     CELLS_PER_BLOB,
+    FIELD_ELEMENTS_PER_ITEM,
     G1_POINT_AT_INFINITY,
+    G2_POINT_AT_INFINITY,
     PLACEMENT_BATCH_DOMAIN,
     PLACEMENT_CHALLENGE_DOMAIN,
 )
 from .field import vanishing_constant
-from .encoding import field_elements_to_bytes, item_to_cell
+from .encoding import field_elements_to_bytes, item_coefficients, item_to_cell
 from .kzg import (
     ckzg_setup,
     g1_from_bytes,
+    g1_generator,
     g1_lincomb,
     g1_to_bytes,
+    g2_from_bytes,
     g2_generator,
+    g2_lincomb,
+    g2_power,
+    g2_tau,
     g2_tau_pow_64,
+    g2_to_bytes,
     pairing_check,
 )
 from .packing import item_blob_count
@@ -85,8 +101,22 @@ def aggregate_placement_proofs(item_blob_commitments: list, item_commitments: li
     return out
 
 
-def verify_item_placement(item_blob_commitments: list, item_commitments: list, proofs: list) -> bool:
-    """What every node runs, sampling or not: no blob data, two pairings.
+def compute_item_degree_proof(item_blob_commitments: list, item_commitments: list, items: list) -> bytes:
+    """The builder's degree proof: D = sum_i (sum_k r^k c_{k,i}) [tau^(i+1)]_2, with c_{k,i} the
+    coefficients of item k's polynomial. One 64-term G2 multi-scalar multiplication per block."""
+    if not items:
+        return G2_POINT_AT_INFINITY
+    r = compute_placement_challenge(item_blob_commitments, item_commitments)
+    weights = _powers(r, len(items))
+    combined = [0] * FIELD_ELEMENTS_PER_ITEM
+    for w, item in zip(weights, items):
+        for i, c in enumerate(item_coefficients(item)):
+            combined[i] = (combined[i] + w * c) % BLS_MODULUS
+    return g2_to_bytes(g2_lincomb([g2_power(i + 1) for i in range(FIELD_ELEMENTS_PER_ITEM)], combined))
+
+
+def verify_placement_equation(item_blob_commitments: list, item_commitments: list, proofs: list) -> bool:
+    """Every item blob holds the block's items in their canonical cells, and zeros after them.
 
     For each j, with X_j = sum_b r^b (C_b - K_{64b+j}) and K = 0 past the last item:
         e(X_j, [1]_2) == e(P_j, [tau^64]_2 - h_j^64 [1]_2)
@@ -95,15 +125,13 @@ def verify_item_placement(item_blob_commitments: list, item_commitments: list, p
     """
     n_items = len(item_commitments)
     n_blobs = len(item_blob_commitments)
-    if n_items == 0:
-        return n_blobs == 0 and len(proofs) == 0
     if n_blobs != item_blob_count(n_items) or len(proofs) != CELLS_PER_BLOB:
         return False
     try:
         blob_points = [g1_from_bytes(c) for c in item_blob_commitments]
         item_points = [g1_from_bytes(c) for c in item_commitments]
         proof_points = [g1_from_bytes(p) for p in proofs]
-    except Exception:
+    except ValueError:
         return False
 
     r = compute_placement_challenge(item_blob_commitments, item_commitments)
@@ -126,6 +154,28 @@ def verify_item_placement(item_blob_commitments: list, item_commitments: list, p
     lhs = g1_lincomb(lhs_points, lhs_scalars)
     rhs = g1_lincomb(proof_points, s_pows)
     return pairing_check(lhs, g2_generator(), rhs, g2_tau_pow_64())
+
+
+def verify_degree_bound(item_blob_commitments: list, item_commitments: list, degree_proof: bytes) -> bool:
+    """Every item commitment is to a polynomial of degree below 64:
+        e(sum_k r^k K_k, [tau]_2) == e([1]_1, D)"""
+    try:
+        item_points = [g1_from_bytes(c) for c in item_commitments]
+        d = g2_from_bytes(degree_proof)
+    except ValueError:
+        return False
+    r = compute_placement_challenge(item_blob_commitments, item_commitments)
+    a = g1_lincomb(item_points, _powers(r, len(item_points)))
+    return pairing_check(a, g2_tau(), g1_generator(), d)
+
+
+def verify_item_placement(item_blob_commitments: list, item_commitments: list, proofs: list, degree_proof: bytes) -> bool:
+    """What every node runs, sampling or not: no blob data, four pairings."""
+    if not item_commitments:
+        return not item_blob_commitments and not proofs and degree_proof == G2_POINT_AT_INFINITY
+    return verify_placement_equation(item_blob_commitments, item_commitments, proofs) and verify_degree_bound(
+        item_blob_commitments, item_commitments, degree_proof
+    )
 
 
 def verify_cell_as_custodian(

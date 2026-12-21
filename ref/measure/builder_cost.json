@@ -1,0 +1,17 @@
+{
+ "what": "median seconds per item blob, one thread, over 9 runs",
+ "ckzg": "2.1.8",
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "logical_cpus": 4,
+ "python": "3.13.18",
+ "rows": {
+  "precompute_0": {
+   "blob_to_kzg_commitment_s": 0.0466,
+   "compute_cells_and_kzg_proofs_s": 0.2952
+  },
+  "precompute_8": {
+   "blob_to_kzg_commitment_s": 0.0495,
+   "compute_cells_and_kzg_proofs_s": 0.2045
+  }
+ }
+}

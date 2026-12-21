@@ -48,3 +48,5 @@ USABLE_BYTES_PER_ITEM = USABLE_BYTES_PER_FIELD_ELEMENT * FIELD_ELEMENTS_PER_ITEM
 
 # The compressed G1 point at infinity, a valid KZGProof and KZGCommitment (EIP-4844 type aliases)
 G1_POINT_AT_INFINITY = b"\xc0" + b"\x00" * 47
+# The compressed G2 point at infinity (the BLS signature encoding, as in consensus-specs G2_POINT_AT_INFINITY)
+G2_POINT_AT_INFINITY = b"\xc0" + b"\x00" * 95

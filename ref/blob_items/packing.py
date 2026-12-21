@@ -1,8 +1,11 @@
 """Canonical placement: where each of a block's items lands.
 
 Items take the block's order: transactions in block order, each transaction's items in its own
-order. Item k goes to item blob k // 64, cell k % 64. Item blobs follow the block's whole blobs in
-the block's blob list. The cells after the last item are zero.
+order. Item k goes to item blob k // 64, cell k % 64. The cells after the last item are zero.
+
+An item's placement depends only on the items of the transactions before it, so execution can read
+it. Item blobs follow the block's whole blobs in the blob list the consensus layer commits to, so an
+item blob's row there also depends on the whole blobs of later transactions; execution never sees it.
 """
 
 from dataclasses import dataclass, field
@@ -21,9 +24,9 @@ class Transaction:
 
 @dataclass(frozen=True)
 class Placement:
-    item_index: int  # position in the block's item order
-    blob_index: int  # position in the block's blob list: whole blobs first, then item blobs
-    cell_index: int
+    item_index: int  # k, the position in the block's item order
+    item_blob_index: int  # k // 64, the position among the block's item blobs
+    cell_index: int  # k % 64
 
 
 def item_blob_count(item_count: int) -> int:
@@ -38,19 +41,19 @@ def whole_blob_count(transactions: list) -> int:
     return sum(tx.blob_count for tx in transactions)
 
 
-def place_items(whole_blobs: int, item_count: int) -> list:
-    return [
-        Placement(k, whole_blobs + k // CELLS_PER_BLOB, k % CELLS_PER_BLOB)
-        for k in range(item_count)
-    ]
+def place_items(item_count: int) -> list:
+    return [Placement(k, k // CELLS_PER_BLOB, k % CELLS_PER_BLOB) for k in range(item_count)]
 
 
 def item_placement(transactions: list, tx_index: int, item_index_in_tx: int) -> Placement:
-    """The placement an instruction reads during execution: fixed by the block, not by execution."""
-    before = sum(len(tx.items) for tx in transactions[:tx_index])
-    k = before + item_index_in_tx
-    whole = whole_blob_count(transactions)
-    return Placement(k, whole + k // CELLS_PER_BLOB, k % CELLS_PER_BLOB)
+    """The placement ITEMPARAM returns: it reads only the transactions before tx_index."""
+    k = sum(len(tx.items) for tx in transactions[:tx_index]) + item_index_in_tx
+    return Placement(k, k // CELLS_PER_BLOB, k % CELLS_PER_BLOB)
+
+
+def blob_row(whole_blobs: int, placement: Placement) -> int:
+    """The item blob's position in the consensus layer's blob list: whole blobs first."""
+    return whole_blobs + placement.item_blob_index
 
 
 def build_item_blobs(items: list) -> list:

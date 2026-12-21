@@ -13,7 +13,11 @@ from pathlib import Path
 
 from .commitment import compute_item_commitment, kzg_to_versioned_hash
 from .packing import Transaction, block_items, build_item_blobs, whole_blob_count
-from .placement import aggregate_placement_proofs, compute_item_blob_commitments_and_cell_proofs
+from .placement import (
+    aggregate_placement_proofs,
+    compute_item_blob_commitments_and_cell_proofs,
+    compute_item_degree_proof,
+)
 from .stealth import CIPHERTEXT_BYTES, ciphertext_to_item
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "erc8441-opening.json"
@@ -42,6 +46,7 @@ def eighty_payment_block() -> dict:
     item_blobs = build_item_blobs(items)
     blob_commitments, cell_proofs = compute_item_blob_commitments_and_cell_proofs(item_blobs)
     proofs = aggregate_placement_proofs(blob_commitments, item_commitments, cell_proofs)
+    degree_proof = compute_item_degree_proof(blob_commitments, item_commitments, items)
     return {
         "ciphertexts": cts,
         "transactions": transactions,
@@ -53,4 +58,5 @@ def eighty_payment_block() -> dict:
         "item_blob_commitments": blob_commitments,
         "cell_proofs": cell_proofs,
         "placement_proofs": proofs,
+        "degree_proof": degree_proof,
     }

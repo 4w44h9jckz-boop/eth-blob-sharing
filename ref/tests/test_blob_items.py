@@ -23,7 +23,16 @@ from blob_items.commitment import (  # noqa: E402
 )
 from blob_items.examples import eighty_payment_block, fixture  # noqa: E402
 from blob_items.field import coset_for_cell, coset_shift, reverse_bits, roots_of_unity, vanishing_constant  # noqa: E402
-from blob_items.kzg import ckzg_setup  # noqa: E402
+from blob_items.kzg import (  # noqa: E402
+    ckzg_setup,
+    g1_from_bytes,
+    g1_generator,
+    g1_lincomb,
+    g1_monomial,
+    g1_to_bytes,
+    g2_from_bytes,
+    g2_generator,
+)
 
 
 def random_item(rng: random.Random) -> list:
@@ -118,6 +127,52 @@ class Commitments(unittest.TestCase):
         self.assertEqual(vh[0], 1)
         self.assertEqual(len(vh), 32)
 
+    def test_mempool_check_is_one_cell_verification(self):
+        """A mempool node checks an item against its commitment as cell 0 of the replica, proof the
+        identity point: c-kzg's verify_cell_kzg_proof_batch, unchanged."""
+        item = random_item(random.Random(12))
+        c = compute_item_commitment(item)
+        cell = E.field_elements_to_bytes(item)
+        self.assertTrue(ckzg.verify_cell_kzg_proof_batch([c], [0], [cell], [K.G1_POINT_AT_INFINITY], ckzg_setup()))
+        other = E.field_elements_to_bytes(random_item(random.Random(13)))
+        self.assertFalse(ckzg.verify_cell_kzg_proof_batch([c], [0], [other], [K.G1_POINT_AT_INFINITY], ckzg_setup()))
+
+    def test_point_evaluation_opens_an_item(self):
+        """The point evaluation precompile's check, verify_kzg_proof, opens an item commitment, and at
+        the i-th point of cell 0's coset it returns the item's i-th field element."""
+        item = random_item(random.Random(14))
+        c = compute_item_commitment(item)
+        replica = E.item_replica_blob(item)
+        for i in (0, 1, 50):
+            z = coset_for_cell(0)[i].to_bytes(32, "big")
+            proof, y = ckzg.compute_kzg_proof(replica, z, ckzg_setup())
+            self.assertEqual(int.from_bytes(y, "big"), item[i])
+            self.assertTrue(ckzg.verify_kzg_proof(c, z, y, proof, ckzg_setup()))
+        z = (123456789).to_bytes(32, "big")
+        proof, y = ckzg.compute_kzg_proof(replica, z, ckzg_setup())
+        self.assertTrue(ckzg.verify_kzg_proof(c, z, y, proof, ckzg_setup()))
+
+
+class Points(unittest.TestCase):
+    def test_setup_generators(self):
+        from py_ecc import optimized_bls12_381 as curve
+
+        self.assertTrue(curve.eq(g1_generator(), curve.G1))
+        self.assertTrue(curve.eq(g2_generator(), curve.G2))
+
+    def test_subgroup_checks(self):
+        """A point on the curve outside the prime-order subgroup is refused, in G1 and in G2."""
+        from py_ecc.fields import optimized_bls12_381_FQ as FQ
+
+        q = FQ.field_modulus
+        x = 1
+        while pow((x**3 + 4) % q, (q - 1) // 2, q) != 1:
+            x += 1
+        with self.assertRaises(ValueError):
+            g1_from_bytes((x | (1 << 383)).to_bytes(48, "big"))
+        self.assertTrue(PL.verify_degree_bound([], [], K.G2_POINT_AT_INFINITY))
+        g2_from_bytes(K.G2_POINT_AT_INFINITY)
+
 
 class Placement(unittest.TestCase):
     @classmethod
@@ -133,20 +188,39 @@ class Placement(unittest.TestCase):
         cls.blobs = P.build_item_blobs(cls.items)
         cls.blob_commitments, cls.cell_proofs = PL.compute_item_blob_commitments_and_cell_proofs(cls.blobs)
         cls.proofs = PL.aggregate_placement_proofs(cls.blob_commitments, cls.item_commitments, cls.cell_proofs)
+        cls.degree_proof = PL.compute_item_degree_proof(cls.blob_commitments, cls.item_commitments, cls.items)
+
+    def rebuild(self, blobs: list, item_commitments: list, items: list) -> tuple:
+        """A builder's output for these item blobs: their commitments, the 64 aggregated proofs, and a
+        degree proof for the given items, so that a rejection comes from the placement equation."""
+        bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+        proofs = PL.aggregate_placement_proofs(bc, item_commitments, cp)
+        return bc, proofs, PL.compute_item_degree_proof(bc, item_commitments, items)
 
     def test_canonical_positions(self):
         self.assertEqual(P.whole_blob_count(self.txs), 3)
-        placements = P.place_items(3, len(self.items))
+        placements = P.place_items(len(self.items))
         self.assertEqual(len(self.items), 70)
-        self.assertEqual(placements[0], P.Placement(0, 3, 0))
-        self.assertEqual(placements[63], P.Placement(63, 3, 63))
-        self.assertEqual(placements[64], P.Placement(64, 4, 0))
-        self.assertEqual(placements[69], P.Placement(69, 4, 5))
-        self.assertEqual(P.item_placement(self.txs, 2, 0), P.Placement(67, 4, 3))
+        self.assertEqual(placements[0], P.Placement(0, 0, 0))
+        self.assertEqual(placements[63], P.Placement(63, 0, 63))
+        self.assertEqual(placements[64], P.Placement(64, 1, 0))
+        self.assertEqual(placements[69], P.Placement(69, 1, 5))
+        self.assertEqual(P.blob_row(3, placements[69]), 4)
+
+    def test_placement_reads_only_earlier_transactions(self):
+        """What ITEMPARAM returns for transaction 2's first item does not change when a later
+        transaction adds whole blobs or items."""
+        here = P.item_placement(self.txs, 2, 0)
+        self.assertEqual(here, P.Placement(67, 1, 3))
+        later = self.txs + [P.Transaction(blob_count=6, items=[[0] * 64] * 10)]
+        self.assertEqual(P.item_placement(later, 2, 0), here)
+        self.assertNotEqual(P.blob_row(P.whole_blob_count(later), here), P.blob_row(P.whole_blob_count(self.txs), here))
 
     def test_accepts(self):
         self.assertEqual(len(self.blobs), 2)
-        self.assertTrue(PL.verify_item_placement(self.blob_commitments, self.item_commitments, self.proofs))
+        self.assertTrue(PL.verify_placement_equation(self.blob_commitments, self.item_commitments, self.proofs))
+        self.assertTrue(PL.verify_degree_bound(self.blob_commitments, self.item_commitments, self.degree_proof))
+        self.assertTrue(PL.verify_item_placement(self.blob_commitments, self.item_commitments, self.proofs, self.degree_proof))
 
     def test_full_data_holder(self):
         for b, blob in enumerate(self.blobs):
@@ -168,47 +242,85 @@ class Placement(unittest.TestCase):
     def test_rejects_swapped_commitments(self):
         bad = list(self.item_commitments)
         bad[3], bad[4] = bad[4], bad[3]
+        items = list(self.items)
+        items[3], items[4] = items[4], items[3]
         proofs = PL.aggregate_placement_proofs(self.blob_commitments, bad, self.cell_proofs)
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments, bad, proofs))
+        degree = PL.compute_item_degree_proof(self.blob_commitments, bad, items)
+        self.assertTrue(PL.verify_degree_bound(self.blob_commitments, bad, degree))
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, bad, proofs, degree))
 
     def test_rejects_item_in_wrong_cell(self):
         moved = list(self.items)
         moved[3], moved[4] = moved[4], moved[3]  # the data swapped, the commitments in block order
-        blobs = P.build_item_blobs(moved)
-        bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
-        proofs = PL.aggregate_placement_proofs(bc, self.item_commitments, cp)
-        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs))
+        bc, proofs, degree = self.rebuild(P.build_item_blobs(moved), self.item_commitments, self.items)
+        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs, degree))
 
     def test_rejects_verbatim_item(self):
         """An item copied verbatim into cell j != 0 is not placed: its cell does not have Q as interpolant."""
         blob = bytearray(self.blobs[1])
         blob[2048 * 1 : 2048 * 2] = E.field_elements_to_bytes(self.items[65])
-        bc, cp = PL.compute_item_blob_commitments_and_cell_proofs([self.blobs[0], bytes(blob)])
-        proofs = PL.aggregate_placement_proofs(bc, self.item_commitments, cp)
-        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs))
+        bc, proofs, degree = self.rebuild([self.blobs[0], bytes(blob)], self.item_commitments, self.items)
+        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs, degree))
 
     def test_rejects_non_zero_padding(self):
         blob = bytearray(self.blobs[1])
         blob[2048 * 10 + 31] = 1
-        bc, cp = PL.compute_item_blob_commitments_and_cell_proofs([self.blobs[0], bytes(blob)])
-        proofs = PL.aggregate_placement_proofs(bc, self.item_commitments, cp)
-        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs))
+        bc, proofs, degree = self.rebuild([self.blobs[0], bytes(blob)], self.item_commitments, self.items)
+        self.assertFalse(PL.verify_item_placement(bc, self.item_commitments, proofs, degree))
 
     def test_rejects_wrong_proof(self):
         proofs = list(self.proofs)
         proofs[7], proofs[8] = proofs[8], proofs[7]
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, proofs))
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, proofs, self.degree_proof))
 
     def test_rejects_unaggregated_proofs(self):
         """Blob 0's own cell proofs are not the aggregate when there are two item blobs."""
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, list(self.cell_proofs[0][:64])))
+        own = list(self.cell_proofs[0][:64])
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, own, self.degree_proof))
 
     def test_rejects_counts(self):
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments[:1], self.item_commitments, self.proofs))
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, self.proofs[:63]))
-        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments[:64], self.proofs))
-        self.assertTrue(PL.verify_item_placement([], [], []))
-        self.assertFalse(PL.verify_item_placement([], [], self.proofs))
+        d = self.degree_proof
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments[:1], self.item_commitments, self.proofs, d))
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments, self.proofs[:63], d))
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, self.item_commitments[:64], self.proofs, d))
+        self.assertTrue(PL.verify_item_placement([], [], [], K.G2_POINT_AT_INFINITY))
+        self.assertFalse(PL.verify_item_placement([], [], self.proofs, K.G2_POINT_AT_INFINITY))
+        self.assertFalse(PL.verify_item_placement([], [], [], d))
+
+    def test_rejects_high_degree_commitment(self):
+        """A commitment of degree 64 passes the placement equation, and the degree check stops it.
+
+        A sender and a builder collude. The sender signs K = [Q(tau) + a tau^64]_1 for an item Q. On
+        coset j, x^64 is the constant h_j^64, so K's polynomial agrees there with Q + a h_j^64, of degree
+        below 64. The builder puts that in cell 5 and subtracts a [1]_1 from the cell's proof, and the
+        equation holds. Read back, the cell gives Q + a h_5^64: what the item holds depends on where
+        it lands. No builder can make the degree proof, which would need [tau^65]_2."""
+        a = 987654321
+        q_item = self.items[5]
+        k_bad = g1_to_bytes(g1_lincomb([g1_from_bytes(self.item_commitments[5]), g1_monomial(64)], [1, a]))
+        commitments = list(self.item_commitments)
+        commitments[5] = k_bad
+        read_back_5 = [(v + a * vanishing_constant(5)) % K.BLS_MODULUS for v in q_item]
+        blob = bytearray(self.blobs[0])
+        blob[2048 * 5 : 2048 * 6] = E.field_elements_to_bytes(E.item_to_cell(read_back_5, 5))
+        blobs = [bytes(blob), self.blobs[1]]
+        bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+        cp[0][5] = g1_to_bytes(g1_lincomb([g1_from_bytes(cp[0][5]), g1_generator()], [1, -a % K.BLS_MODULUS]))
+        proofs = PL.aggregate_placement_proofs(bc, commitments, cp)
+        self.assertTrue(PL.verify_placement_equation(bc, commitments, proofs))
+        self.assertNotEqual(compute_item_commitment(read_back_5), k_bad)
+        read_back_7 = [(v + a * vanishing_constant(7)) % K.BLS_MODULUS for v in q_item]
+        self.assertNotEqual(read_back_5, read_back_7)
+        items = list(self.items)
+        items[5] = read_back_5
+        degree = PL.compute_item_degree_proof(bc, commitments, items)
+        self.assertFalse(PL.verify_degree_bound(bc, commitments, degree))
+        self.assertFalse(PL.verify_item_placement(bc, commitments, proofs, degree))
+
+    def test_rejects_degree_proof_for_other_challenge(self):
+        other = PL.compute_item_degree_proof(self.blob_commitments[::-1], self.item_commitments, self.items)
+        self.assertFalse(PL.verify_degree_bound(self.blob_commitments, self.item_commitments, other))
+        self.assertFalse(PL.verify_degree_bound(self.blob_commitments, self.item_commitments, K.G2_POINT_AT_INFINITY))
 
 
 class EightyPayments(unittest.TestCase):
@@ -221,7 +333,7 @@ class EightyPayments(unittest.TestCase):
         self.assertEqual(len(b["items"]), 80)
         self.assertEqual(len(b["item_blobs"]), 2)
         self.assertEqual(G.unpaid_padding_cells(80), 48)
-        self.assertTrue(PL.verify_item_placement(b["item_blob_commitments"], b["item_commitments"], b["placement_proofs"]))
+        self.assertTrue(PL.verify_item_placement(b["item_blob_commitments"], b["item_commitments"], b["placement_proofs"], b["degree_proof"]))
 
     def test_item_layout_is_erc_bbbb(self):
         ct = self.block["ciphertexts"][0]

@@ -29,7 +29,8 @@ from blob_items import placement as PL  # noqa: E402
 from blob_items import stealth as S  # noqa: E402
 from blob_items.commitment import compute_item_commitment, kzg_to_versioned_hash  # noqa: E402
 from blob_items.examples import STAND_IN_LABEL, eighty_payment_block, fixture  # noqa: E402
-from blob_items.kzg import ckzg_setup  # noqa: E402
+from blob_items.field import vanishing_constant  # noqa: E402
+from blob_items.kzg import ckzg_setup, g1_from_bytes, g1_generator, g1_lincomb, g1_monomial, g1_to_bytes  # noqa: E402
 
 OUT = HERE / "vectors"
 ITEM_LABEL = b"blob-items test vectors: item"
@@ -64,14 +65,20 @@ def block_case(transactions: list, data_items: list = None, padding_patch: tuple
         blobs[b] = bytes(blob)
     blob_commitments, cell_proofs = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
     proofs = PL.aggregate_placement_proofs(blob_commitments, item_commitments, cell_proofs)
+    degree_proof = PL.compute_item_degree_proof(blob_commitments, item_commitments, items)
     return {
         "item_versioned_hashes": [hx(kzg_to_versioned_hash(c)) for c in item_commitments],
         "item_kzg_commitments": [hx(c) for c in item_commitments],
         "item_blob_sha256": [sha(b) for b in blobs],
         "item_blob_kzg_commitments": [hx(c) for c in blob_commitments],
         "placement_challenge_r": hex(PL.compute_placement_challenge(blob_commitments, item_commitments)),
+        "placement_batch_challenge_s": hex(PL.compute_placement_batch_challenge(
+            PL.compute_placement_challenge(blob_commitments, item_commitments), proofs)),
         "item_placement_proofs": [hx(p) for p in proofs],
-        "valid": PL.verify_item_placement(blob_commitments, item_commitments, proofs),
+        "item_degree_proof": hx(degree_proof),
+        "placement_equation": PL.verify_placement_equation(blob_commitments, item_commitments, proofs),
+        "degree_bound": PL.verify_degree_bound(blob_commitments, item_commitments, degree_proof),
+        "valid": PL.verify_item_placement(blob_commitments, item_commitments, proofs, degree_proof),
     }
 
 
@@ -136,20 +143,25 @@ def small_block() -> list:
 
 def vi04() -> dict:
     txs = small_block()
-    placements = P.place_items(P.whole_blob_count(txs), len(P.block_items(txs)))
-    restart = []
-    for t, tx in enumerate(txs):
-        for i in range(len(tx.items)):
-            restart.append([t, i])
+    whole = P.whole_blob_count(txs)
+    placements = P.place_items(len(P.block_items(txs)))
     return {
-        "claim": "placement follows block order: item k of the block goes to blob whole_blobs + k // 64, cell k % 64",
+        "claim": "placement follows block order: item k of the block goes to item blob k // 64, cell k % 64; item blobs follow the whole blobs in the consensus layer's blob list",
         "given": {"transactions": [{"blob_count": tx.blob_count, "item_count": len(tx.items)} for tx in txs]},
         "expect": {
-            "whole_blobs": 3,
-            "item_blobs": 2,
-            "placements_blob_cell": [[p.blob_index, p.cell_index] for p in placements],
+            "whole_blobs": whole,
+            "item_blobs": len({p.item_blob_index for p in placements}),
+            "placements_item_blob_cell": [[p.item_blob_index, p.cell_index] for p in placements],
+            "blob_rows": [P.blob_row(whole, p) for p in placements],
+            "itemparam_first_item_of_each_transaction": [
+                {"transaction": t, "item_blob_index": pl.item_blob_index, "cell_index": pl.cell_index}
+                for t, pl in ((t, P.item_placement(txs, t, 0)) for t in range(len(txs)))
+            ],
         },
-        "wrong": {"restart_per_transaction": "each transaction's items starting in a fresh item blob: 3 item blobs here, not 2"},
+        "wrong": {
+            "restart_per_transaction": "each transaction's items starting in a fresh item blob: 3 item blobs here, not 2",
+            "row_for_execution": "an instruction returning the blob row: it would change when a later transaction adds a whole blob",
+        },
     }
 
 
@@ -191,7 +203,7 @@ def vi07() -> dict:
 
 def vi08() -> dict:
     b = eighty_payment_block()
-    assert PL.verify_item_placement(b["item_blob_commitments"], b["item_commitments"], b["placement_proofs"])
+    assert PL.verify_item_placement(b["item_blob_commitments"], b["item_commitments"], b["placement_proofs"], b["degree_proof"])
     return {
         "claim": "80 ERC-8441 ciphertexts from 80 transactions fill 2 item blobs, 64 and 16 items, and pass the placement check",
         "given": {
@@ -205,6 +217,7 @@ def vi08() -> dict:
             "item_blob_sha256": [sha(x) for x in b["item_blobs"]],
             "item_blob_kzg_commitments": [hx(c) for c in b["item_blob_commitments"]],
             "item_placement_proofs": [hx(p) for p in b["placement_proofs"]],
+            "item_degree_proof": hx(b["degree_proof"]),
             "blob_gas_used": G.block_blob_gas_used(0, 80),
             "rows": G.block_rows(0, 80),
             "unpaid_padding_cells": G.unpaid_padding_cells(80),
@@ -252,9 +265,48 @@ def vi10() -> dict:
     }
 
 
+def vi11() -> dict:
+    """The degree-64 commitment of test_rejects_high_degree_commitment, on VI-05's block."""
+    txs = small_block()
+    items = P.block_items(txs)
+    item_commitments = [compute_item_commitment(i) for i in items]
+    a = 987654321
+    k_bad = g1_to_bytes(g1_lincomb([g1_from_bytes(item_commitments[5]), g1_monomial(64)], [1, a]))
+    commitments = list(item_commitments)
+    commitments[5] = k_bad
+    read_back = list(items)
+    read_back[5] = [(v + a * vanishing_constant(5)) % K.BLS_MODULUS for v in items[5]]
+    blobs = P.build_item_blobs(read_back)
+    bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+    cp[0][5] = g1_to_bytes(g1_lincomb([g1_from_bytes(cp[0][5]), g1_generator()], [1, -a % K.BLS_MODULUS]))
+    proofs = PL.aggregate_placement_proofs(bc, commitments, cp)
+    degree = PL.compute_item_degree_proof(bc, commitments, read_back)
+    case = {
+        "item_kzg_commitment_5": hx(k_bad),
+        "item_versioned_hash_5": hx(kzg_to_versioned_hash(k_bad)),
+        "item_blob_kzg_commitments": [hx(c) for c in bc],
+        "item_placement_proofs": [hx(p) for p in proofs],
+        "item_degree_proof_from_read_back_items": hx(degree),
+        "placement_equation": PL.verify_placement_equation(bc, commitments, proofs),
+        "degree_bound": PL.verify_degree_bound(bc, commitments, degree),
+        "valid": PL.verify_item_placement(bc, commitments, proofs, degree),
+    }
+    assert case["placement_equation"] and not case["degree_bound"] and not case["valid"]
+    return {
+        "claim": "an item commitment of degree 64 passes the placement equation and fails the degree check",
+        "given": {
+            "transactions": "VI-05's",
+            "item_5": "commitment [Q_5(tau) + a tau^64]_1 with a = 987654321; cell 5 of item blob 0 holds Q_5 + a h_5^64 on coset 5; that cell's proof less a [1]_1",
+        },
+        "expect": case,
+        "wrong": {"no_degree_check": "the block is accepted, and item 5 reads back as Q_5 + a h_j^64, which depends on its cell j"},
+    }
+
+
 VECTORS = {
     "VI-01": vi01, "VI-02": vi02, "VI-03": vi03, "VI-04": vi04, "VI-05": vi05,
     "VI-06": vi06, "VI-07": vi07, "VI-08": vi08, "VI-09": vi09, "VI-10": vi10,
+    "VI-11": vi11,
 }
 
 

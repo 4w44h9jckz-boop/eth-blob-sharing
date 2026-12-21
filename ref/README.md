@@ -1,6 +1,8 @@
 # Blob items: reference model
 
-A Python model of the EIP in `../spec/EIP-IIII-blob-items.md`: the item encoding, item commitments, canonical placement, the builder's placement proofs, the check every node runs without blob data, the check a column custodian runs with c-kzg, and blob gas.
+A Python model of the EIP in `../spec/EIP-IIII-blob-items.md`: the item encoding, item commitments, canonical placement, the builder's placement proofs and degree proof, the check every node runs without blob data, the checks a column custodian and a mempool node run with c-kzg, and blob gas.
+
+The EIP links to this directory as `../assets/eip-IIII/`, where it would sit in the EIPs repository.
 
 | Path | What it is |
 |---|---|
@@ -8,16 +10,18 @@ A Python model of the EIP in `../spec/EIP-IIII-blob-items.md`: the item encoding
 | `blob_items/field.py` | the BLS12-381 scalar field, roots of unity, each cell's coset |
 | `blob_items/encoding.py` | bytes to an item, an item to the cell it lands in and back, the item's replica blob |
 | `blob_items/commitment.py` | the item commitment, with c-kzg on the replica blob and as a 64-term MSM; versioned hashes |
-| `blob_items/packing.py` | canonical placement and the item blobs a builder assembles |
-| `blob_items/placement.py` | the aggregated proofs, the no-data check (two pairings), the custodian's check |
+| `blob_items/kzg.py` | the trusted setup, G1 and G2 encodings with subgroup checks, linear combinations, pairings |
+| `blob_items/packing.py` | canonical placement, what `ITEMPARAM` returns, and the item blobs a builder assembles |
+| `blob_items/placement.py` | the aggregated proofs, the degree proof, the no-data check (four pairings), the custodian's check |
 | `blob_items/gas.py` | blob gas per item, `blob_gas_used`, rows, EIP-8141's `required_max_fee` with items |
 | `blob_items/stealth.py` | an ERC-8441 ciphertext as one item, and the 65-byte item form of its announcement |
 | `blob_items/examples.py` | the 80-payment block used by the tests, the vectors and `../examples/stealth-payment.md` |
 | `blob_items/trusted_setup.txt` | c-kzg-4844 v2.1.8 `src/trusted_setup.txt`, sha256 `d39b9f2d...26b7`, checked on load |
 | `fixtures/erc8441-opening.json` | a real ERC-8441 payment and ERC-BBBB's measured gas, from pq-stealth-scheme5-public at `eae09a9` |
-| `tests/test_blob_items.py` | 36 tests |
-| `gen_vectors.py`, `vectors/` | VI-01 to VI-10 and their manifest |
+| `tests/test_blob_items.py` | 43 tests, including a colluding sender and builder with a commitment of degree 64 |
+| `gen_vectors.py`, `vectors/` | VI-01 to VI-11 and their manifest |
 | `measure/announce_gas.py`, `measure/measured.json` | announcement gas of the three forms on Anvil at Prague |
+| `measure/builder_cost.py`, `measure/builder_cost.json` | the builder's c-kzg time per item blob, with precompute 0 and 8 |
 
 ## Backends
 
@@ -41,4 +45,8 @@ python3 gen_vectors.py --check
 PATH=/path/to/foundry-1.5.1:$PATH python3 measure/announce_gas.py --check
 ```
 
-The tests take about 30 seconds and the vectors about 30 seconds on one core.
+```bash
+python3 measure/builder_cost.py
+```
+
+The tests take about 70 seconds and the vectors about 65 seconds on one core.
