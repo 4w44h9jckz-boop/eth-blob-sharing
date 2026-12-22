@@ -492,6 +492,13 @@ The new-payload method gains `expectedItemVersionedHashes`.
 The execution client returns `INVALID` if `item_hashes(tx)` of the payload's transactions, concatenated in block order, differ from it.
 The method versions are left to the engine API specification.
 
+An execution client SHOULD also offer `engine_getItemsV1`, which takes a list of item versioned hashes and returns, for each, the item and its commitment from a wrapper it holds, or `null` if it holds none, as `engine_getBlobsV3` does for blobs.
+Its encoding and version are left to the engine API specification.
+
+A consensus client that has received a block's envelope MAY rebuild the block's item blobs.
+It computes the versioned hash of each item commitment in the envelope, retrieves every item with `engine_getItemsV1`, builds the item blobs from the items in block order, and computes their cells and cell proofs.
+If every item blob's commitment equals the one the bid lists, and it holds every whole blob of the block, it MAY publish the block's data column sidecars as consensus-specs Fulu's distributed blob publishing does ([Distributed publishing](#distributed-publishing)).
+
 ### 8. Who checks what
 
 | Party | Checks | Data it holds |
@@ -516,6 +523,8 @@ An attester of a later slot builds on a payload only after `on_execution_payload
 - A transaction with items propagates as a blob transaction does under EIP-4844: announced, and sent in full only on request.
   A node fetches its items in full with it; the cell sampling of [EIP-8070](./eip-8070.md) does not apply to items.
 - A node SHOULD count an item as 1/64 of a blob against limits it keeps in blobs, and as 2,048 bytes against limits it keeps in bytes.
+- A node SHOULD apply to a transaction with items the replacement and eviction rules it applies to blob transactions, with the transaction's item blob gas counted as blob gas.
+- A node SHOULD keep a transaction's items for as long as it keeps the transaction, so that it can answer `engine_getItemsV1` when the transaction is included.
 - An item frame executes nothing, so EIP-8141's public mempool rules for the validation prefix are unchanged.
 
 ### 10. Inclusion lists
@@ -676,6 +685,14 @@ The row counts against the blob maximum, as [EIP-8142](./eip-8142.md) counts its
 Below the maximum, a lone item costs the builder the item blob's cell proofs and the row's bandwidth.
 At the maximum, its row is one that a whole blob could use, and it competes on priority fee as any transaction does.
 
+This EIP fixes what an item pays in blob gas, not when a builder includes it.
+The blob base fee is burnt, so the builder's revenue from an item is its priority fee.
+The first item in an item blob costs the builder a row: the item blob's cell proofs, 0.205 s to 0.295 s on one thread ([Builder and verifier cost](#builder-and-verifier-cost)), and 128 cells with their proofs, 128 × (2,048 + 48) = 268,288 bytes spread over the columns.
+Each further item in that item blob adds no proof and no bytes, since its cell would otherwise be zero padding.
+A lone item is therefore included at once only if its priority fee covers a row, while items that share an item blob share that cost through their priority fees.
+The blob gas an item pays does not depend on other senders, but how soon it is included can.
+Whether lone items are included promptly at the priority fees senders are willing to pay depends on builders' costs, which this EIP does not set, and is open.
+
 Three alternatives were not taken:
 
 - Letting the one partly filled item blob go beyond the maximum.
@@ -811,15 +828,20 @@ EIP-8142 charges payload blobs no blob fee; items would still pay theirs.
 The builder computes the cell proofs of each item blob, which EIP-7594 has a blob's sender compute for whole blobs.
 With c-kzg-4844 2.1.8 on one thread of an Intel Xeon at 2.30 GHz, `compute_cells_and_kzg_proofs` took a median of 0.295 s per blob with precompute setting 0 and 0.205 s with setting 8, over 9 runs.
 Item blobs are independent, so the work runs in parallel across them.
+For the largest block, 21 item blobs, computing all their cell proofs took a median of 5.66 s in one process and 1.61 s across the machine's 4 logical CPUs with precompute setting 0, and 3.78 s and 1.10 s with setting 8, over 3 runs.
 The placement proofs are 64 multi-scalar multiplications of `B` G1 points each, and the degree proof one of 64 G2 points.
 
 The sender computes one commitment per item, and a reader with a copy of an item recomputes it.
 `blob_to_kzg_commitment`, which can run on the item's replica blob, took a median of 0.047 s per blob in the same measurement.
 `compute_item_commitment`, a multi-scalar multiplication of 64 points, gives the same commitment and was not timed.
 
-Every node computes three G1 multi-scalar multiplications, of `B + N + 64`, 64 and `N` points, and four pairings.
-At 21 item blobs, `N` is at most 1,344.
-No production timing has been measured; the reference model's pure-Python pairings are not indicative.
+Every node decodes `B + N + 64` G1 points and one G2 point with their subgroup checks, recomputes `N` versioned hashes, computes three G1 multi-scalar multiplications, of `B + N + 64`, 64 and `N` points, and runs four pairings.
+Only the pairings are fixed in number.
+The rest grows with `N` and `B`, which the row limit bounds: at 21 item blobs, `N` is at most 1,344, and the multi-scalar multiplications take 1,429, 64 and 1,344 points.
+The reference implementation's `measure/verifier_cost.py` builds that block and runs the check with the arkworks BLS12-381 bindings, `py_arkworks_bls12381` 0.5.0, on one thread of the same machine.
+It took a median of 0.162 s over 9 runs: 0.093 s to decode and subgroup-check the points, 0.052 s for the multi-scalar multiplications, 0.003 s for the four pairings, and 0.013 s for the challenges and scalars in Python.
+It agrees with the reference model on that block and rejects the block with one proof changed.
+Clients use their own libraries, so this shows the scale of the work, not a bound on it.
 
 ## Backwards Compatibility
 
@@ -864,6 +886,7 @@ Synthetic item `k` is the 1,984 bytes `SHAKE256("blob-items test vectors: item" 
 | VI-12 | an item frame's encoding and intrinsic gas, and the item frames that are invalid |
 | VI-13 | a sender alone in its block: one item blob, placed and paid as any other, with 63 unpaid padding cells |
 | VI-14 | errors in cell 2 of both item blobs that cancel in an unweighted sum fail; the same check with `r` fixed to 1 would accept |
+| VI-15 | proofs chosen to hide a wrong commitment for item 66 fail; the same check with an `s` that does not hash the proofs would accept |
 
 Selected values:
 
@@ -879,25 +902,57 @@ Selected values:
 A Python model is in [`assets/eip-IIII/`](../assets/eip-IIII/README.md).
 It uses c-kzg-4844's Python bindings, `ckzg` 2.1.8, for commitments and cell proofs, and `py_ecc` 8.0.0 for group operations and the pairings of the placement check.
 It covers the item encoding, item commitments computed two ways, the item frame and its rules, item blobs, the builder's proofs, the check of section 6.3, the custodian's and the mempool's checks with `verify_cell_kzg_proof_batch`, blob gas, intrinsic gas, and the ERC-8441 example.
-Its tests include each rejection of the Test Cases section, the colluding degree-64 commitment, errors that cancel without the weights `r^b`, and a sender alone in its block.
+Its tests include each rejection of the Test Cases section, the colluding degree-64 commitment, errors that cancel without the weights `r^b`, proofs chosen with `s` known in advance, and a sender alone in its block.
+`measure/verifier_cost.py` times the placement check, the wrapper check and the rebuilding of item blobs for the largest block, with `py_arkworks_bls12381` 0.5.0 for the check.
 
 ## Security Considerations
 
 ### Soundness of the placement check
 
-Model the hash as a random oracle.
-`r` is a hash of every item blob commitment, every item commitment and their number, so it is fixed after all of them.
-If some cell does not hold its item, the combination `sum_b r^b (C_b - K_{64b+j})` for that cell index is divisible by the cell's vanishing polynomial with probability at most `(B - 1) / BLS_MODULUS`.
-`s` is a hash of `r` and the 64 proofs, and combining the 64 equations adds at most `63 / BLS_MODULUS`.
-If some item polynomial has a coefficient of degree 64 or more, the combination `sum_k r^k Q_k` has one with probability at least `1 - (N - 1) / BLS_MODULUS`.
-Beyond these bounds, soundness rests on KZG binding under the assumptions EIP-4844 and EIP-7594 already rely on.
-The weights `r^b` are needed: errors in the same cell of two item blobs can cancel in an unweighted sum (VI-14).
+The argument below has not been reviewed independently, and should be before this EIP leaves Draft.
+
+It assumes:
+
+- the pairing of BLS12-381 is of type 3, with no efficient map between G1 and G2;
+- the adversary, which may be the builder and any senders acting together, is algebraic as defined by Fuchsbauer, Kiltz and Loss, "The Algebraic Group Model and its Applications" (CRYPTO 2018, IACR ePrint 2017/620): with each group element it outputs, it gives that element as a linear combination of the elements of the same group it has received;
+- given `[tau^i]_1` for `i` below 4,096 and `[tau^i]_2` for `i` up to 64, no efficient algorithm finds `tau`, a variant of the discrete logarithm assumption of the kind that paper reduces schemes to;
+- `hash_to_bls_field` is a random oracle.
+
+The other group elements the adversary sees, e.g., earlier blocks' commitments and proofs, or BLS keys and signatures, are combinations of setup elements or random oracle outputs that a reduction can simulate as known multiples of the generators, so every representation reduces to one over the setup.
+
+1. From pairings to polynomials.
+   The representations give each item commitment `K_k`, item blob commitment `C_b` and placement proof `P_j` as the value at `tau` of a polynomial of degree below 4,096, `k_k`, `c_b` and `p_j`, and `D` as the value of a polynomial `d` of degree at most 64.
+   If a pairing equation of section 6.3 holds but the same equation between these polynomials does not, `tau` is a root of a known non-zero polynomial of degree at most 4,159, and factoring it gives `tau`.
+   So both equations hold between the polynomials.
+2. Degree.
+   The degree check then gives `X · sum_k r^k k_k(X) = d(X)`, so `sum_k r^k k_k` has degree below 64.
+   Every `k_k` is fixed before `r`, which hashes every `K_k`.
+   If some `k_k` has a non-zero coefficient of degree 64 or more, the same coefficient of the sum is a non-zero polynomial in `r` of degree at most `N - 1`, which is zero for at most `N - 1` values of `r`.
+3. Placement.
+   The placement check gives `sum_j s^j T_j = 0`, where `T_j = sum_b r^b (c_b - k_{64b+j}) - p_j · (X^64 - h_j^64)` and `k_{64b+j}` is zero after the last item.
+   Every `T_j` is fixed before `s`, which hashes `r` and the 64 proofs, so if some `T_j` is non-zero, the sum is zero for at most 63 values of `s`.
+   Each `sum_b r^b (c_b - k_{64b+j})` is then divisible by `X^64 - h_j^64`, so it is zero at every point of coset `j`.
+   Every `c_b` and `k_k` is fixed before `r`; if some `c_b - k_{64b+j}` is non-zero at a point of coset `j`, the weighted sum is zero there for at most `B - 1` values of `r`.
+
+Outside these events, each item polynomial has degree below 64 and equals its item blob's polynomial on its cell's coset, and the cells after the last item are zero.
+A polynomial of degree below 64 is fixed by its values at the 64 points of a coset, so each cell fixes its item, and `cell_to_item` returns the same item from whichever cell holds it.
+
+The builder and the senders may choose items, commitments and proofs together and adaptively, and the item blob commitments depend on the items.
+The argument needs no independence between them, only that each polynomial is fixed before the challenge that weights it.
+Each new attempt costs a hash query.
+`hash_to_bls_field` reduces a 256-bit hash modulo `BLS_MODULUS`, so it returns any one value with probability at most 3 / 2^256.
+An adversary making `Q` queries therefore passes a block that breaks the conclusion with probability at most `Q · (N + B + 61) · 3 / 2^256`, beyond that of breaking the assumptions.
+With `Q = 2^80`, `N = 1,344` and `B = 21`, that is below `2^-163`.
+
+Two choices are needed for the argument:
+
+- the weights `r^b`, since errors in the same cell of two item blobs can cancel in an unweighted sum (VI-14);
+- `s` hashing the proofs, since the vanishing polynomials of two cosets differ by a constant, so a builder that knew `s` before choosing the proofs could absorb a wrong item's error into two of them (VI-15).
 
 ### The degree bound and the setup
 
-The degree check relies on no one knowing `[tau^i]_2` for any `i` above 64.
+The degree check relies on no one knowing `[tau^i]_2` for any `i` above 64, which the assumptions above imply.
 The EIP-4844 ceremony published 65 G2 powers, and `tau` is unknown if any contributor discarded its share.
-Under the algebraic group model, a G2 point anyone can produce is then a combination of the published powers, and the check forces each item polynomial below degree 64.
 A setup with more G2 powers would need the degree proof to change.
 
 ### Item frames
@@ -915,26 +970,36 @@ Neither holds without the other, and the payload is valid only with both.
 ### Builder load
 
 The builder computes cell proofs it did not compute before, 0.205 s to 0.295 s per item blob on one thread in the measurement above.
+For the largest block, 21 item blobs, that took 3.78 s to 5.66 s in one process and 1.10 s to 1.61 s across 4 logical CPUs ([Builder and verifier cost](#builder-and-verifier-cost)).
 A builder that cannot compute them in time can leave out transactions with items, as it can leave out any transaction.
 
 ### Distributed publishing
 
 Under EIP-7594, a consensus client that receives a block can take its blobs, each with its cell proofs, from its own execution client's blobpool with `engine_getBlobsV2`, and publish their columns itself.
 It does so only if it retrieves all of the block's blobs, and `engine_getBlobsV2` returns `null` if any is missing (execution-apis `src/engine/osaka.md` at commit `074c220c`; consensus-specs Fulu `p2p-interface.md` at `518f3954`, "Distributed blob publishing using blobs retrieved from local execution-layer client").
-Item blobs are never in a blobpool, so a block with items gets no distributed publishing under that rule, and all its columns depend on the builder publishing them.
+Item blobs are never in a blobpool, so under that rule a block with items gets no distributed publishing, and all its columns depend on the builder publishing them.
+A block with a blob transaction that reached the builder without passing through the public mempool is in the same position, since `engine_getBlobsV2` then returns `null` as well.
 A data column sidecar holds one column of every blob in the block, so the whole blobs alone do not complete a sidecar either.
-A node that holds all of a block's items from the mempool can rebuild the item blobs, but it has to compute their cell proofs, 0.205 s to 0.295 s per item blob on one thread by the measurement above.
+
+Items sent through the public mempool reach other nodes, and section 7.3 lets a node that holds them all rebuild the item blobs once it has the envelope, which carries the item commitments.
+It then computes the item blobs' cell proofs, as the builder did, which for the largest block took 1.10 s to 1.61 s across 4 logical CPUs ([Builder and verifier cost](#builder-and-verifier-cost)).
+A node that rebuilds therefore publishes later than a builder that publishes at once, but does not depend on it.
+
+If the builder publishes at least half of the columns, nodes reconstruct the rest as for any blob: consensus-specs Fulu `das-core.md` at `518f3954` has a node that "obtains 50%+ of all the columns" reconstruct the full data matrix.
+A builder that publishes less, and whose items no node can rebuild, leaves its payload unavailable, and the payload timeliness committee and sampling treat it as any payload whose blobs are unavailable ([What happens to an item that is not placed](#what-happens-to-an-item-that-is-not-placed)).
 `engine_getBlobsV3` returns the blobs a node has and `null` for the others; whether nodes could publish partial columns from it is left to the networking specification.
+None of these paths has been measured on a network.
 
 ### Validator load
 
 The placement check is bounded by the row limit: at most `max_blobs_per_block` item blobs and 64 times as many items.
-It needs no blob data and has a fixed number of pairings.
+It needs no blob data and has a fixed number of pairings; its point decoding and multi-scalar multiplications grow with the item count, and took 0.162 s on one thread for the largest block ([Builder and verifier cost](#builder-and-verifier-cost)).
 
 ### Mempool load
 
 Items are fetched in full, up to `MAX_ITEMS_PER_TX` × 2,048 = 131,072 bytes per transaction, the size of one blob.
 Checking a wrapper's items is one batched cell verification.
+For 64 items it took a median of 0.0076 s with c-kzg-4844 2.1.8 on one thread, against 0.0174 s for the 128 cell proofs of one blob in an EIP-7594 wrapper, which EIP-7594 has nodes verify (`measure/verifier_cost.py`).
 Nodes bound items with the limits they keep for blobs.
 
 ### Reliance on KZG

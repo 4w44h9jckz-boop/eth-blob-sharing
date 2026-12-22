@@ -2,7 +2,7 @@
 
 ## TLDR;
 
-In this repository we draft an EIP for blob items: a transaction lists small pieces of data, the builder packs them into blobs shared with other transactions, and every node checks the packing without holding blob data. Our motivating case is [ERC-8441](https://ercs.ethereum.org/ERCS/erc-8441), i.e. `schemeId` 3 of [ERC-5564](https://eips.ethereum.org/EIPS/eip-5564), whose every announcement carries a 1,568-byte ML-KEM ciphertext. The draft comes with a Python reference model, 53 tests, 14 test vectors and gas measured on real transactions.
+In this repository we draft an EIP for blob items: a transaction lists small pieces of data, the builder packs them into blobs shared with other transactions, and every node checks the packing without holding blob data. Our motivating case is [ERC-8441](https://ercs.ethereum.org/ERCS/erc-8441), i.e. `schemeId` 3 of [ERC-5564](https://eips.ethereum.org/EIPS/eip-5564), whose every announcement carries a 1,568-byte ML-KEM ciphertext. The draft comes with a Python reference model, 56 tests, 15 test vectors, gas measured on real transactions, and the check timed at the largest block.
 
 We TL;DR:
 - let an [EIP-8141](https://eips.ethereum.org/EIPS/eip-8141) frame transaction list up to 64 items in an item frame, each a 2,048-byte cell named by the versioned hash of its KZG commitment
@@ -24,8 +24,9 @@ Transactions without items stay as they are. The EIP changes both the execution 
 | announcement gas, Prague, before blob gas | 88,470 as calldata, 29,169 in the blob form and as an item |
 | blob gas per stealth payment | 2,048 as an item, 131,072 alone in a blob |
 | per block with items | 64 placement proofs and one degree proof, 3,168 B, checked with four pairings |
+| the check at the largest block, 1,344 items | 0.162 s on one thread with the arkworks BLS12-381 bindings |
 
-The announcement gas is our measurement on Anvil, in `ref/measure/`. ERC-BBBB publishes 88,170 for its own calldata fixture, which has 10 more zero bytes than ours.
+The announcement gas and the check's time are our measurements, in `ref/measure/`. ERC-BBBB publishes 88,170 for its own calldata fixture, which has 10 more zero bytes than ours.
 
 ## What is here
 

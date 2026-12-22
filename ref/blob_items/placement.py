@@ -33,7 +33,7 @@ from .constants import (
     PLACEMENT_CHALLENGE_DOMAIN,
 )
 from .field import vanishing_constant
-from .encoding import field_elements_to_bytes, item_coefficients, item_to_cell
+from .encoding import ZERO_CELL, field_elements_to_bytes, item_coefficients, item_to_cell
 from .kzg import (
     ckzg_setup,
     g1_from_bytes,
@@ -199,6 +199,6 @@ def expected_item_blob(items: list, blob_position: int) -> bytes:
     cells = []
     for j in range(CELLS_PER_BLOB):
         k = blob_position * CELLS_PER_BLOB + j
-        cells.append(item_to_cell(items[k], j) if k < len(items) else [0] * CELLS_PER_BLOB)
+        cells.append(item_to_cell(items[k], j) if k < len(items) else ZERO_CELL)
     return b"".join(field_elements_to_bytes(c) for c in cells)
 

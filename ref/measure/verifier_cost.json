@@ -1,0 +1,40 @@
+{
+ "what": "the largest block of items: its placement check and a mempool wrapper check (median of 9 runs), and the rebuild of its item blobs' cells and cell proofs (median of 3 runs)",
+ "item_blobs": 21,
+ "items": 1344,
+ "msm_points": [
+  1429,
+  64,
+  1344
+ ],
+ "pairings": 4,
+ "model_agrees": true,
+ "rejects_changed_proof": true,
+ "py_arkworks_bls12381": "0.5.0",
+ "ckzg": "2.1.8",
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "logical_cpus": 4,
+ "python": "3.13.18",
+ "verifier_one_thread": {
+  "decode_s": 0.0933,
+  "versioned_hashes_s": 0.0004,
+  "challenges_s": 0.0131,
+  "msm_s": 0.0522,
+  "pairings_s": 0.0027,
+  "total_s": 0.1617
+ },
+ "rebuild_item_blobs": {
+  "precompute_0": {
+   "one_process_s": 5.662,
+   "all_cpus_s": 1.606
+  },
+  "precompute_8": {
+   "one_process_s": 3.782,
+   "all_cpus_s": 1.097
+  }
+ },
+ "wrapper_check_one_thread": {
+  "items_64_s": 0.0076,
+  "blob_128_cells_s": 0.0174
+ }
+}

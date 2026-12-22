@@ -19,14 +19,15 @@ The EIP links to this directory as `../assets/eip-IIII/`, where it would sit in 
 | `blob_items/examples.py` | the 80-payment block used by the tests, the vectors and `../examples/stealth-payment.md` |
 | `blob_items/trusted_setup.txt` | c-kzg-4844 v2.1.8 `src/trusted_setup.txt`, sha256 `d39b9f2d...26b7`, checked on load |
 | `fixtures/erc8441-opening.json` | a real ERC-8441 payment and ERC-BBBB's measured gas, from [pq-stealth-scheme5-public](https://github.com/namnc/pq-stealth-scheme5-public) at `eae09a9` |
-| `tests/test_blob_items.py` | 53 tests, including a colluding sender and builder with a commitment of degree 64, errors that cancel without the weights `r^b`, and a sender alone in its block |
-| `gen_vectors.py`, `vectors/` | VI-01 to VI-14 and their manifest |
+| `tests/test_blob_items.py` | 56 tests, including a colluding sender and builder with a commitment of degree 64, errors that cancel without the weights `r^b`, proofs chosen with `s` known in advance, and a sender alone in its block |
+| `gen_vectors.py`, `vectors/` | VI-01 to VI-15 and their manifest |
 | `measure/announce_gas.py`, `measure/measured.json` | announcement gas of the three forms on Anvil at Prague |
 | `measure/builder_cost.py`, `measure/builder_cost.json` | the builder's c-kzg time per item blob, with precompute 0 and 8 |
+| `measure/verifier_cost.py`, `measure/verifier_cost.json` | the largest block, 21 item blobs: the check every node runs, timed with arkworks; the rebuild of its item blobs on one and on all CPUs; a mempool wrapper check |
 
 ## Backends
 
-Commitments and cell proofs use c-kzg-4844's Python bindings, `ckzg` 2.1.8. The pairing check uses `py_ecc` 8.0.0, which is pure Python, so it shows that the check is correct but says nothing about how fast it is.
+Commitments and cell proofs use c-kzg-4844's Python bindings, `ckzg` 2.1.8. The pairing check uses `py_ecc` 8.0.0, which is pure Python, so it shows that the check is correct but says nothing about how fast it is. `measure/verifier_cost.py` times the same check with `py_arkworks_bls12381` 0.5.0, which runs on one thread, and checks that it agrees with the model.
 
 ## Running
 
@@ -50,4 +51,12 @@ PATH=/path/to/foundry-1.5.1:$PATH python3 measure/announce_gas.py --check
 python3 measure/builder_cost.py
 ```
 
-The tests take about 90 seconds and the vector check about 70 seconds on one core. `announce_gas.py` needs Foundry 1.5.1 on the `PATH`.
+```bash
+pip install py-arkworks-bls12381==0.5.0
+```
+
+```bash
+python3 measure/verifier_cost.py
+```
+
+The tests take about 2 minutes and the vector check about 100 seconds on one core, and `verifier_cost.py` about 2 minutes on 4. The tests also pass under `python3 -O`, since the model checks its inputs with exceptions, not `assert`. `announce_gas.py` needs Foundry 1.5.1 on the `PATH`.

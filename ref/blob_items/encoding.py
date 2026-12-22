@@ -134,4 +134,5 @@ def item_replica_blob(item: Item) -> bytes:
 
 
 ZERO_CELL = [0] * FIELD_ELEMENTS_PER_ITEM
-assert CELLS_PER_BLOB * FIELD_ELEMENTS_PER_ITEM == FIELD_ELEMENTS_PER_BLOB
+if CELLS_PER_BLOB * FIELD_ELEMENTS_PER_ITEM != FIELD_ELEMENTS_PER_BLOB:
+    raise RuntimeError("an item blob must be 64 cells of one item each")

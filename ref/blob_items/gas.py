@@ -46,8 +46,7 @@ def required_max_fee(max_gas: int, base_fee_per_gas: int, blob_count: int, item_
 
 def field_element_range_blob_gas(field_elements: int) -> int:
     """Blob gas if blob space were sold by the field element, for comparison only."""
-    assert (field_elements * GAS_PER_BLOB) % FIELD_ELEMENTS_PER_BLOB == 0
-    return field_elements * GAS_PER_BLOB // FIELD_ELEMENTS_PER_BLOB
+    return field_elements * (GAS_PER_BLOB // FIELD_ELEMENTS_PER_BLOB)  # 32 per field element
 
 
 def reserve_price_in_base_fee_units(blob_gas: int) -> float:

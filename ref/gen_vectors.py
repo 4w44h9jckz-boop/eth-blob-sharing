@@ -412,10 +412,65 @@ def vi14() -> dict:
     }
 
 
+def vi15() -> dict:
+    """VI-05's block with item 66's commitment swapped, and proofs that would hide it if s ignored them."""
+    txs = small_block()
+    items = P.block_items(txs)
+    honest = [compute_item_commitment(i) for i in items]
+    blobs = P.build_item_blobs(items)
+    bc, cp = PL.compute_item_blob_commitments_and_cell_proofs(blobs)
+    k0, j0, i = K.CELLS_PER_BLOB + 2, 2, 3
+    other = synthetic_item(1001)
+    listed = list(items)
+    listed[k0] = other
+    commitments = list(honest)
+    commitments[k0] = compute_item_commitment(other)
+    r = PL.compute_placement_challenge(bc, commitments)
+    proofs = PL.aggregate_placement_proofs(bc, commitments, cp)
+    degree = PL.compute_item_degree_proof(bc, commitments, listed)
+
+    def s_without_proofs(r_value, _proofs):
+        return PL.hash_to_bls_field(K.PLACEMENT_BATCH_DOMAIN + r_value.to_bytes(32, "big"))
+
+    s0 = s_without_proofs(r, proofs)
+    g = g1_lincomb([g1_from_bytes(commitments[k0]), g1_from_bytes(honest[k0])], [-r % K.BLS_MODULUS, r])
+    inv = pow((vanishing_constant(i) - vanishing_constant(j0)) % K.BLS_MODULUS, -1, K.BLS_MODULUS)
+    forged = list(proofs)
+    forged[j0] = g1_to_bytes(g1_lincomb([g1_from_bytes(proofs[j0]), g], [1, inv]))
+    forged[i] = g1_to_bytes(g1_lincomb([g1_from_bytes(proofs[i]), g], [1, -inv * pow(s0, -1, K.BLS_MODULUS) % K.BLS_MODULUS]))
+    with mock.patch.object(PL, "compute_placement_batch_challenge", side_effect=s_without_proofs):
+        accepted_without = PL.verify_item_placement(bc, commitments, forged, degree)
+    case = {
+        "item_kzg_commitment_66": hx(commitments[k0]),
+        "item_blob_kzg_commitments": [hx(c) for c in bc],
+        "placement_challenge_r": hex(r),
+        "item_placement_proofs": [hx(p) for p in forged],
+        "degree_proof": hx(degree),
+        "placement_challenge_s": hex(PL.compute_placement_batch_challenge(r, forged)),
+        "placement_equation": PL.verify_placement_equation(bc, commitments, forged),
+        "degree_bound": PL.verify_degree_bound(bc, commitments, degree),
+        "valid": PL.verify_item_placement(bc, commitments, forged, degree),
+    }
+    assert not case["placement_equation"] and case["degree_bound"] and not case["valid"] and accepted_without
+    return {
+        "claim": "the challenge s hashes the 64 proofs: proofs chosen to hide a wrong item, which pass when s is known before the proofs, are rejected",
+        "given": {
+            "transactions": "VI-05's, with item 66 listed as synthetic item 1001",
+            "item_blobs": "VI-05's: cell 2 of item blob 1 holds item 66",
+            "proofs": "VI-05's aggregation for these commitments, with u added to proof 2 and s0^-1 u subtracted from proof 3, where u = r (K_66 - K'_66) / (h_3^64 - h_2^64) and s0 = hash_to_bls_field(PLACEMENT_BATCH_DOMAIN || r)",
+        },
+        "expect": case,
+        "wrong": {
+            "s_without_proofs": "the same check with s = hash_to_bls_field(PLACEMENT_BATCH_DOMAIN || r), which does not hash the proofs, accepts",
+            "placement_challenge_s_without_proofs": hex(s0),
+        },
+    }
+
+
 VECTORS = {
     "VI-01": vi01, "VI-02": vi02, "VI-03": vi03, "VI-04": vi04, "VI-05": vi05,
     "VI-06": vi06, "VI-07": vi07, "VI-08": vi08, "VI-09": vi09, "VI-10": vi10,
-    "VI-11": vi11, "VI-12": vi12, "VI-13": vi13, "VI-14": vi14,
+    "VI-11": vi11, "VI-12": vi12, "VI-13": vi13, "VI-14": vi14, "VI-15": vi15,
 }
 
 

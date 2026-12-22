@@ -12,7 +12,7 @@ We TL;DR:
 
 A builder that leaves an item out cannot include its transaction, and transactions without items stay as they are.
 
-> We have an accompanying [repo](<repo link>) with the EIP draft, a Python reference model with 53 tests and 14 test vectors, and the stealth payment worked through. This post follows [PQ SAP - PQ Anonymity](https://ethresear.ch/t/pq-anonymity-for-stealth-address-protocol/26094), which introduces `schemeId` 3.
+> We have an accompanying [repo](<repo link>) with the EIP draft, a Python reference model with 56 tests and 15 test vectors, and the stealth payment worked through. This post follows [PQ SAP - PQ Anonymity](https://ethresear.ch/t/pq-anonymity-for-stealth-address-protocol/26094), which introduces `schemeId` 3.
 
 ## Introduction
 
@@ -85,7 +85,7 @@ and every node checks, with $s$ a second challenge and $K_{64b+j} = 0$ past the 
 
 $$e\Big(\sum_j s^j (X_j + h_j^{64} P_j), [1]_2\Big) = e\Big(\sum_j s^j P_j, [\tau^{64}]_2\Big), \quad X_j = \sum_b r^b (C_b - K_{64b+j})$$
 
-That is two pairings and two MSMs, the larger over at most $N + B + 64$ points for $N$ items in $B$ item blobs. A non-zero padding cell fails it, and so does an item in the wrong cell. The weights $r^b$ matter: without them, errors in the same cell of two item blobs could cancel, as test vector VI-14 shows.
+That is two pairings and two MSMs, the larger over at most $N + B + 64$ points for $N$ items in $B$ item blobs. A non-zero padding cell fails it, and so does an item in the wrong cell. The weights $r^b$ matter: without them, errors in the same cell of two item blobs could cancel, as test vector VI-14 shows. So does hashing the proofs into $s$: since $X^{64} - h_j^{64}$ and $X^{64} - h_i^{64}$ differ by a constant, a builder that knew $s$ in advance could hide a wrong item by moving its error into two of the 64 proofs (test vector VI-15).
 
 ### The degree proof
 
@@ -96,6 +96,10 @@ One G2 point per block stops this:
 $$D = \Big[\tau \sum_k r^k Q_k(\tau)\Big]_2, \qquad e\Big(\sum_k r^k K_k, [\tau]_2\Big) = e([1]_1, D)$$
 
 The EIP-4844 setup has G2 powers up to $\tau^{64}$ only, so $D$ exists only if every $Q_k$ has degree below 64. That is two more pairings and one MSM over the $N$ item commitments. The reference model has the attack as a test, where the placement equation passes and the degree check fails (test vector VI-11).
+
+The EIP's Security Considerations sketch why the two checks together are sound: an algebraic adversary, a discrete-log assumption over the setup's 4,096 G1 and 65 G2 powers, and the hash as a random oracle, giving at most $Q \cdot (N + B + 61) \cdot 3 / 2^{256}$ for $Q$ hash queries. We have not had the argument reviewed, and would welcome that.
+
+At the largest block, 21 item blobs and 1,344 items, the check took 0.162 s on one thread with the arkworks BLS12-381 bindings, most of it decoding and subgroup-checking the 1,429 points (0.093 s) and the MSMs (0.052 s); the four pairings took 0.003 s.
 
 ### Who checks what
 
@@ -137,6 +141,8 @@ Cell granularity costs a 51-field-element ciphertext about 25% more than an exac
 This is the case we care most about: a sender with nobody to share a blob with. Its item takes cell 0 of an item blob of its own, the other 63 cells are zero padding that nobody pays for, and it pays 2,048 blob gas as it would among hundreds.
 
 The network still carries a full row, since the item's cell and the 64 extension cells are non-zero, 65 of 128 (test vector VI-13). The row counts against the blob maximum, as [EIP-8142](https://eips.ethereum.org/EIPS/eip-8142) counts its own partly filled payload blob. Below the maximum, the builder pays for the row in proving time and bandwidth. At the maximum, the lone item's row is one a whole blob could use: it fits beside 20 whole blobs under a maximum of 21 but not beside 21, and it competes on priority fee.
+
+> Reality check: a fixed blob gas price does not get a lone item included. The blob base fee is burned, so the builder earns only the priority fee, and the first item of an item blob costs it a whole row, 0.205 to 0.295 s of proofs and 268,288 bytes of cells and proofs, while the next 63 items in that blob cost it nothing more. A lone item gets in at once only if its tip covers a row. How that plays out at the tips senders actually pay is something we cannot know without data.
 
 We considered three other rules and did not take them:
 - letting the last item blob go past the maximum, so a lone item always fits; the worst case rises by one row, from 21 to 22, about 4.8%
@@ -191,9 +197,10 @@ A unified data fee is harder. Items save fees because calldata and blobs are pri
 ## Open questions
 
 We would like feedback on these in particular:
-- whether builders can compute the cell proofs of item blobs within ePBS deadlines; we measured 0.205 to 0.295 s per item blob on one thread of a 2.3 GHz Xeon with c-kzg 2.1.8, independent across blobs, and EIP-7594 has senders compute these proofs for whole blobs
-- the cost of the check on validators, three MSMs of up to about 1,400 points and four pairings per block with items, which we have not measured with a production library
-- distributed publishing: PeerDAS nodes publish columns themselves when `engine_getBlobsV2` returns all of a block's blobs from their own blobpool, and it returns nothing if one is missing; item blobs are never in a blobpool, so a block with items depends on the builder for all its columns, and a node holding all the items would still need 0.205 to 0.295 s per item blob for the cell proofs
+- a review of the soundness argument in the EIP's Security Considerations
+- whether builders can compute the cell proofs of item blobs within ePBS deadlines; we measured 0.205 to 0.295 s per item blob on one thread of a 2.3 GHz Xeon with c-kzg 2.1.8, and 1.10 to 1.61 s for all 21 item blobs of the largest block across 4 CPUs, where EIP-7594 has senders compute these proofs for whole blobs
+- whether lone items get included promptly at the tips senders pay, since the first item of an item blob costs the builder a row
+- distributed publishing: PeerDAS nodes publish columns themselves when `engine_getBlobsV2` returns all of a block's blobs from their own blobpool, and it returns nothing if one is missing; item blobs are never in a blobpool, so we let a node rebuild them from the items in its mempool through a new `engine_getItemsV1`, at the cost of recomputing the cell proofs once the envelope arrives
 - whether a lone item's row at a full block should go past the maximum, or compete on tip as it does now
 - inclusion lists: if they covered frame transactions, an 8 KiB list could carry a transaction with at most three items in wrapper form, which no blob transaction fits
 - the mempool, where items are fetched in full, up to 131,072 bytes per transaction, rather than sampled as [EIP-8070](https://eips.ethereum.org/EIPS/eip-8070) samples blobs

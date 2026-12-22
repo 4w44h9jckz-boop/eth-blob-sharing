@@ -88,6 +88,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | VI-12 | an item frame's encoding and intrinsic gas, and the invalid item frames | the versioned hashes as an eighth payload field |
 | VI-13 | a sender alone in its block: one item blob, 2,048 blob gas, 63 unpaid padding cells, 65 non-zero cells of 128 | charging the padding to the sender |
 | VI-14 | errors in cell 2 of both item blobs that cancel in an unweighted sum fail | a check without the weights `r^b`, which accepts |
+| VI-15 | proofs chosen to hide a wrong commitment for item 66 fail | a check whose `s` does not hash the proofs, which accepts |
 
 ## 6. Numbers to derive, not invent
 
@@ -106,7 +107,7 @@ Each row states the claim, the inputs, the expected output and the wrong outputs
 | availability of an item blob | DAS is probabilistic and network-wide; the model checks placement only |
 | the PTC and fork-choice timing under ePBS | consensus-client behaviour, not a function of the block |
 | mempool propagation and FOCIL satisfaction | network and policy behaviour |
-| distributed column publishing | item blobs are never in a blobpool, so `engine_getBlobsV2` cannot supply them and their columns depend on the builder; the EIP states this, and no fixture measures it |
+| distributed column publishing | item blobs are never in a blobpool, so `engine_getBlobsV2` cannot supply them; the EIP adds `engine_getItemsV1` so a node can rebuild them from its mempool, and `measure/verifier_cost.py` times the rebuild on one machine, but no fixture measures publishing on a network |
 | a post-quantum DA layer (EIP-8479) | it replaces KZG, and the placement check would change with it |
 
 ## 8. Preamble

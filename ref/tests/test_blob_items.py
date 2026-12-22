@@ -311,6 +311,43 @@ class Placement(unittest.TestCase):
             bc1, proofs1, _ = self.rebuild(blobs, self.item_commitments, self.items)
             self.assertTrue(PL.verify_placement_equation(bc1, self.item_commitments, proofs1))
 
+    def test_rejects_proofs_chosen_after_s(self):
+        """Why s hashes the 64 proofs.
+
+        The transaction lists the commitment of an item Q' for item 66, while cell 2 of item blob 1
+        holds item 66 as before. Coset 2's equation then fails by G = -r (K' - K_66). If s were known
+        before the proofs, the builder could absorb G: since (x^64 - h_2^64) - (x^64 - h_3^64) is the
+        constant h_3^64 - h_2^64, adding u = G / (h_3^64 - h_2^64) to proof 2 and subtracting s^-1 u
+        from proof 3 balances the combined equation. With s a hash of the proofs, the check rejects."""
+        k0, j0, i = K.CELLS_PER_BLOB + 2, 2, 3
+        other = random_item(random.Random(15))
+        items = list(self.items)
+        items[k0] = other
+        commitments = list(self.item_commitments)
+        commitments[k0] = compute_item_commitment(other)
+        r = PL.compute_placement_challenge(self.blob_commitments, commitments)
+        proofs = PL.aggregate_placement_proofs(self.blob_commitments, commitments, self.cell_proofs)
+        degree = PL.compute_item_degree_proof(self.blob_commitments, commitments, items)
+
+        def s_without_proofs(r_value, _proofs):
+            return PL.hash_to_bls_field(K.PLACEMENT_BATCH_DOMAIN + r_value.to_bytes(32, "big"))
+
+        s0 = s_without_proofs(r, proofs)
+        g = g1_lincomb([g1_from_bytes(commitments[k0]), g1_from_bytes(self.item_commitments[k0])], [-r % K.BLS_MODULUS, r])
+        inv = pow((vanishing_constant(i) - vanishing_constant(j0)) % K.BLS_MODULUS, -1, K.BLS_MODULUS)
+        forged = list(proofs)
+        forged[j0] = g1_to_bytes(g1_lincomb([g1_from_bytes(proofs[j0]), g], [1, inv]))
+        forged[i] = g1_to_bytes(g1_lincomb([g1_from_bytes(proofs[i]), g], [1, -inv * pow(s0, -1, K.BLS_MODULUS) % K.BLS_MODULUS]))
+
+        cell = self.blobs[1][K.BYTES_PER_CELL * j0 : K.BYTES_PER_CELL * (j0 + 1)]
+        self.assertEqual(E.cell_to_item(E.bytes_to_field_elements(cell), j0), self.items[k0])
+        self.assertNotEqual(self.items[k0], other)
+        self.assertTrue(PL.verify_degree_bound(self.blob_commitments, commitments, degree))
+        self.assertFalse(PL.verify_item_placement(self.blob_commitments, commitments, forged, degree))
+        with mock.patch.object(PL, "compute_placement_batch_challenge", side_effect=s_without_proofs):
+            self.assertFalse(PL.verify_placement_equation(self.blob_commitments, commitments, proofs))
+            self.assertTrue(PL.verify_item_placement(self.blob_commitments, commitments, forged, degree))
+
     def test_rejects_counts(self):
         d = self.degree_proof
         self.assertFalse(PL.verify_item_placement(self.blob_commitments[:1], self.item_commitments, self.proofs, d))
@@ -533,6 +570,32 @@ class Forms(unittest.TestCase):
     def test_item_vh_matches_example(self):
         ct = bytes.fromhex(fixture()["ct"])
         self.assertEqual(item_versioned_hash(S.ciphertext_to_item(ct)), eighty_payment_block()["item_versioned_hashes"][0])
+
+
+class InputChecks(unittest.TestCase):
+    """Bad inputs raise exceptions, not assertions, so the checks also run under `python3 -O`."""
+
+    def test_rejects_bad_inputs(self):
+        epk = b"\x02" + bytes(32)
+        vh = b"\x01" + bytes(31)
+        item = random_item(random.Random(20))
+        cases = [
+            lambda: S.ciphertext_to_item(bytes(1567)),
+            lambda: S.item_form(epk[:32], vh),
+            lambda: S.item_form(epk, b"\x02" + vh[1:]),
+            lambda: coset_for_cell(K.CELLS_PER_EXT_BLOB),
+            lambda: roots_of_unity(5),
+            lambda: P.Transaction(items=[item, item], item_frame_sizes=(1,)).item_frames(),
+            lambda: P.Transaction(items=[item], item_frame_sizes=(1, 0)).item_frames(),
+        ]
+        for case in cases:
+            with self.assertRaises(ValueError):
+                case()
+
+    def test_padding_cells_are_cells(self):
+        (blob,) = P.build_item_blobs([random_item(random.Random(21))])
+        self.assertEqual(PL.expected_item_blob([E.bytes_to_item(b"x")], 0)[K.BYTES_PER_CELL :], blob[K.BYTES_PER_CELL :])
+        self.assertEqual(len(E.ZERO_CELL), K.FIELD_ELEMENTS_PER_CELL)
 
 
 if __name__ == "__main__":

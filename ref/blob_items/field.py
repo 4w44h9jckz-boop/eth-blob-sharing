@@ -33,7 +33,8 @@ def bit_reversal_permutation(seq: list) -> list:
 @lru_cache(maxsize=None)
 def roots_of_unity(order: int) -> tuple:
     """consensus-specs `compute_roots_of_unity`: powers of a primitive `order`th root, natural order."""
-    assert (BLS_MODULUS - 1) % order == 0
+    if (BLS_MODULUS - 1) % order:
+        raise ValueError("no root of unity of this order")
     w = pow(PRIMITIVE_ROOT_OF_UNITY, (BLS_MODULUS - 1) // order, BLS_MODULUS)
     out = [1]
     for _ in range(order - 1):
@@ -49,7 +50,8 @@ def _ext_roots_brp() -> tuple:
 @lru_cache(maxsize=None)
 def coset_for_cell(cell_index: int) -> tuple:
     """The 64 evaluation points of cell `cell_index`, as consensus-specs `coset_for_cell`."""
-    assert 0 <= cell_index < FIELD_ELEMENTS_PER_EXT_BLOB // FIELD_ELEMENTS_PER_CELL
+    if not 0 <= cell_index < FIELD_ELEMENTS_PER_EXT_BLOB // FIELD_ELEMENTS_PER_CELL:
+        raise ValueError("cell index out of range")
     start = FIELD_ELEMENTS_PER_CELL * cell_index
     return _ext_roots_brp()[start : start + FIELD_ELEMENTS_PER_CELL]
 

@@ -25,7 +25,8 @@ def _setup_lines() -> tuple:
     if hashlib.sha256(raw).hexdigest() != TRUSTED_SETUP_SHA256:
         raise RuntimeError("trusted_setup.txt is not c-kzg-4844 v2.1.8's")
     lines = raw.decode().split()
-    assert int(lines[0]) == N_G1 and int(lines[1]) == N_G2
+    if int(lines[0]) != N_G1 or int(lines[1]) != N_G2:
+        raise RuntimeError("trusted_setup.txt has unexpected point counts")
     return tuple(lines[2:])
 
 

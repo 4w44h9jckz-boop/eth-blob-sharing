@@ -20,7 +20,8 @@ ITEM_FORM_BYTES = EPK_BYTES + 32  # 65, this example
 
 
 def ciphertext_to_item(ct: bytes) -> Item:
-    assert len(ct) == CIPHERTEXT_BYTES
+    if len(ct) != CIPHERTEXT_BYTES:
+        raise ValueError("an ML-KEM-1024 ciphertext is 1,568 bytes")
     return bytes_to_item(ct)
 
 
@@ -36,7 +37,8 @@ def payment_item_frame(item_vh: bytes) -> Frame:
 
 
 def item_form(epk: bytes, item_vh: bytes) -> bytes:
-    assert len(epk) == EPK_BYTES and len(item_vh) == 32 and item_vh[:1] == VERSIONED_HASH_VERSION_KZG
+    if len(epk) != EPK_BYTES or len(item_vh) != 32 or item_vh[:1] != VERSIONED_HASH_VERSION_KZG:
+        raise ValueError("expected a 33-byte epk and a version-1 item versioned hash")
     return epk + item_vh
 
 

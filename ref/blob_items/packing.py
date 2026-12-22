@@ -29,7 +29,8 @@ class Transaction:
         if not self.items:
             return []
         sizes = self.item_frame_sizes or (len(self.items),)
-        assert sum(sizes) == len(self.items) and all(n > 0 for n in sizes)
+        if sum(sizes) != len(self.items) or not all(n > 0 for n in sizes):
+            raise ValueError("item frame sizes must be positive and sum to the item count")
         hashes = [item_versioned_hash(item) for item in self.items]
         frames, start = [], 0
         for n in sizes:
