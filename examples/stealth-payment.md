@@ -76,7 +76,7 @@ The item is in item blob `k // 64`, cell `k % 64`, and `cell_to_item` turns the 
 A scanner can also compute the versioned hash of every item it reads and match.
 
 An ERC-8441 view tag is derived from the payment's shared secret, which needs the ciphertext, as ERC-BBBB notes for its blob form.
-So a scanner reads the item behind every item-form announcement before it can tell which payments are its own, as it reads every ciphertext of the calldata form.
+A scanner therefore reads the item behind every item-form announcement before it can tell which payments are its own, as it reads every ciphertext of the calldata form.
 Within the retention window of about 18 days, a scanner that checks a cell against its blob commitment with the cell's proof needs nothing more, since the block's placement check ties the cell to the item commitment.
 A copy from anywhere else, e.g., the sender sending it again after the blob is pruned, is checked by recomputing the item commitment.
 `blob_to_kzg_commitment` took a median of 0.047 s per blob with c-kzg-4844 2.1.8 on one thread (`../ref/measure/builder_cost.json`).

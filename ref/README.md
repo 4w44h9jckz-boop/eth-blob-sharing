@@ -11,7 +11,7 @@ The EIP links to this directory as `../assets/eip-IIII/`, where it would sit in 
 | `blob_items/encoding.py` | bytes to an item, an item to the cell it lands in and back, the item's replica blob |
 | `blob_items/commitment.py` | the item commitment, with c-kzg on the replica blob and as a 64-term MSM; versioned hashes |
 | `blob_items/kzg.py` | the trusted setup, G1 and G2 encodings with subgroup checks, linear combinations, pairings |
-| `blob_items/frames.py` | the item frame: its encoding, its rules, `items(tx)`, its intrinsic gas, and the mempool's wrapper check |
+| `blob_items/frames.py` | the item frame: its encoding, its rules, the EIP's `item_hashes(tx)` (here `transaction_items`), its intrinsic gas, and the mempool's wrapper check |
 | `blob_items/packing.py` | canonical placement, where each transaction's items land, and the item blobs a builder assembles |
 | `blob_items/placement.py` | the aggregated proofs, the degree proof, the no-data check (four pairings), the custodian's check |
 | `blob_items/gas.py` | blob gas per item, `blob_gas_used`, rows, EIP-8141's `required_max_fee` with items |
@@ -26,7 +26,7 @@ The EIP links to this directory as `../assets/eip-IIII/`, where it would sit in 
 
 ## Backends
 
-Commitments and cell proofs use c-kzg-4844's Python bindings, `ckzg` 2.1.8, which consensus-specs also uses. The pairing check uses `py_ecc` 8.0.0, which is pure Python: it shows the check is correct, not how fast it is. Both installed with pip without trouble.
+Commitments and cell proofs use c-kzg-4844's Python bindings, `ckzg` 2.1.8. The pairing check uses `py_ecc` 8.0.0, which is pure Python, so it shows that the check is correct but says nothing about how fast it is.
 
 ## Running
 
@@ -50,4 +50,4 @@ PATH=/path/to/foundry-1.5.1:$PATH python3 measure/announce_gas.py --check
 python3 measure/builder_cost.py
 ```
 
-The tests take about 90 seconds and the vectors about 70 seconds on one core.
+The tests take about 90 seconds and the vector check about 70 seconds on one core. `announce_gas.py` needs Foundry 1.5.1 on the `PATH`.

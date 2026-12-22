@@ -564,10 +564,9 @@ A sender does not know where its data will land.
 For a range of field elements that is not a cell, the sender could not sign a commitment that holds at every position, and each placement would need its own proof relating the signed commitment to the position.
 A range longer than 64 field elements also cannot be opened with one pairing, since the setup has G2 powers up to 64 only (`KZG_SETUP_G2_LENGTH` = 65).
 
-Fixed-size items also make packing trivial.
+With fixed-size items the builder fills cells in block order.
 With pieces of any size, packing is a knapsack problem, as ethresear.ch topic 22659 notes.
 
-Granularity has a price.
 A payload that is not a multiple of 64 field elements pays for up to 63 unused ones.
 An ERC-8441 ciphertext uses 51 of an item's 64 field elements, so it pays 2,048 blob gas where an exact range would pay 51 × 131,072 / 4,096 = 1,632, about 25% more.
 A blob holds 64 such ciphertexts as items, where 4,096 // 51 = 80 would fit field element by field element.
@@ -639,7 +638,7 @@ They follow the whole blobs, so the whole blobs keep the order the execution lay
 Item commitments are larger: at the maximum of 21 blobs per block that mainnet's blob schedule sets ([EIP-8135](./eip-8135.md)), up to 21 × 64 = 1,344 items take 64,512 bytes.
 That does not suit a bid that many builders gossip.
 The envelope carries the payload already, and the payload's block hash, which the bid commits to, binds the transactions' item versioned hashes.
-So the envelope can carry the commitments and the bid needs no new field.
+The envelope can therefore carry the commitments, and the bid needs no new field.
 
 Transactions carry versioned hashes rather than commitments, as for blobs, so that a later commitment scheme can take a new version byte.
 
@@ -661,7 +660,7 @@ The wrapper check of section 5 bounds the degree for transactions from the publi
 
 Placement is a condition of the payload's validity, and an invalid envelope leaves its slot without a payload.
 If the item blobs' data is not available, the payload timeliness committee and sampling treat the payload as they treat any payload whose blobs are unavailable.
-So a transaction with items is either included with every item placed and available, or not included.
+A transaction with items is therefore either included with every item placed and available, or not included.
 No item is ever included without its data, and no transaction is included without its items.
 
 ### A sender alone in its block
@@ -700,7 +699,7 @@ At mainnet's target of 14 blobs (EIP-8135) it is 14 × 131,072 = 1,835,008 blob 
 Whole blobs and items pay the same blob base fee per unit of blob gas.
 
 A block with `w` whole blobs and `n` items pays for `w + n / 64` blobs and carries `w + ceil(n / 64)` rows: its paid blob gas rounded up to a whole row.
-So a block carries less than one row more than it pays for.
+A block therefore carries less than one row more than it pays for.
 Blocks that pay the target on average leave the blob base fee where it is, and can still carry up to 63/64 of a row more than the target on average.
 At mainnet's target of 14 blobs that is up to about 15 rows, about 7% more data than the fee market accounts for.
 The maximum still bounds every block.

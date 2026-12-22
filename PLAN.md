@@ -53,7 +53,7 @@ Facts this rests on, to be cited in the survey and the EIP:
 
 ## 4. Reference model
 
-Python 3, c-kzg-4844 (`ckzg` 2.1.8) for commitments and cell proofs, `py_ecc` for the pairing check that a sampling node runs. Both installed cleanly here.
+Python 3, c-kzg-4844 (`ckzg` 2.1.8) for commitments and cell proofs, `py_ecc` for the pairing check that a sampling node runs.
 
 | Module | Contents |
 |---|---|
